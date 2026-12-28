@@ -1,0 +1,24 @@
+flowchart TD
+    START(( )) --> METHOD{"Pairing method?"}
+    METHOD --> MANUAL["Manual\nSSID + password"]
+    METHOD --> QR["QR scanner\nNative scanner result"]
+    METHOD --> NFC["NFC\nSupported tag payload"]
+
+    QR --> DECODE["Decode / validate\nCheck QR or NFC format"]
+    NFC --> DECODE
+    DECODE -->|"Unsupported -> manual"| MANUAL
+    DECODE -->|Supported| CREDS["Common credentials\nValidate; never log secrets"]
+    MANUAL --> CREDS
+
+    CREDS --> WIFI_REQ["Native Wi-Fi request\nWifiNetworkSpecifier + approval"]
+    WIFI_REQ --> AVAIL{"Network available?"}
+    AVAIL -->|No| RELEASE_FAIL["Release request\nPairing rejected / failed"]
+    AVAIL -->|Yes| BIND["Bind camera network\nNo internet validation required"]
+
+    BIND --> VERIFY["Discover and verify\nSSDP · identity · camera readiness"]
+    VERIFY --> USABLE{"Camera usable?"}
+    USABLE -->|No| RETRY["Failure / retry\nRelease or user-authorized retry"]
+    USABLE -->|Yes| READY["Paired / ready\nConfigure and start session"]
+
+    READY -->|Abandon| ABANDON["Abandon pairing\nRelease request and binding"]
+    READY -->|Start| START_SVC["Start service\nTransfer existing network lease"]

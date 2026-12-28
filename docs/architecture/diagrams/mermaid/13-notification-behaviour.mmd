@@ -1,0 +1,18 @@
+flowchart TD
+    EVT["Engine / service event\nProject authoritative session state"] --> TYPE{"Event type?"}
+
+    TYPE --> STARTED["Session started\nCreate one ongoing"]
+    TYPE --> PROG["Progress / recovery\nReuse notification ID"]
+    TYPE --> INTERV["Intervention\nUser decision required"]
+    TYPE --> TERM["Terminal event\nRemove ongoing"]
+
+    STARTED --> API36{"Android 16+ and\npromotion allowed?"}
+    API36 -->|Yes| LIVE["Live Update\nProgressStyle, if eligible"]
+    API36 -->|No| STD["Standard progress\nFallback for any version"]
+
+    PROG --> SILENT["Silent update\nFrame count + state"]
+    INTERV --> ALERT_ONCE["Alert user once\nCritical / exhausted"]
+
+    TERM --> COMP{"Completed?"}
+    COMP -->|Yes| COMP_ALERT["Completion alert\nFinal outcome totals"]
+    COMP -->|No| SILENT_TERM["Silent termination\nCancel / prior alert"]

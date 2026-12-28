@@ -1,0 +1,32 @@
+stateDiagram-v2
+    [*] --> DISCONNECTED
+
+    DISCONNECTED --> CONNECTING : Pairing requested
+    CONNECTING --> BOUND : Current network available and binding succeeds
+    CONNECTING --> RELEASING : Initial rejection / any cancellation
+    CONNECTING --> LOST : Attempt fails (during recovery)
+
+    BOUND --> BOUND : Handoff preserves existing lease
+    BOUND --> LOST : Network lost
+    BOUND --> RELEASING : Session ends / pairing abandoned
+
+    LOST --> CONNECTING : Engine-authorized connection attempt
+    LOST --> RELEASING : Recovery terminated
+
+    RELEASING --> DISCONNECTED : Cleanup complete
+
+    note right of DISCONNECTED
+        No active camera network lease
+    end note
+    note right of BOUND
+        Network available; transport bound.
+        Never route camera traffic over cellular.
+    end note
+    note right of LOST
+        Block new capture admissions.
+        Python owns 3-attempt / 60-second policy.
+    end note
+    note right of RELEASING
+        Close binding and request exactly once.
+        Ignore stale callbacks.
+    end note

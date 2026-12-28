@@ -1,0 +1,43 @@
+sequenceDiagram
+    participant User
+    participant Conn as Connection mgr
+    participant Svc as Service
+    participant Eng as Reticle engine
+    participant Rec as Recovery mgr
+    participant Cam as Camera
+    participant Notif as Notifications
+
+    rect rgb(253, 242, 242)
+        Note over User,Notif: NETWORK LOSS DURING ACTIVE CAPTURE
+        Eng->>Cam: Capture RPC
+        Conn->>Svc: Current network lost
+        Svc->>Eng: Signal loss; gate admission
+        Eng->>Eng: Resolve in-flight outcome
+        Eng->>Rec: Begin recovery episode
+        Svc->>Notif: Silent recovering state
+    end
+
+    loop attempts < 3 AND elapsed < 60 s; stop on success / critical fault
+        Rec->>Conn: Request valid camera network
+        Conn-->>Rec: Current network result
+        Rec->>Cam: If bound: probe cached endpoint
+        opt CACHED ENDPOINT UNAVAILABLE
+            Rec->>Cam: SSDP rediscovery
+            Cam-->>Rec: Discovery result
+        end
+        Rec->>Cam: Verify identity and readiness
+        Cam-->>Rec: Verification result
+    end
+
+    alt Verified recovery
+        Rec-->>Eng: Verified ready
+        Eng->>Eng: Rebase future slots
+        Eng-->>Svc: Resume permitted
+        Svc->>Notif: Silent running state
+    else Exhausted or critical intervention
+        Rec-->>Svc: User decision required
+        Svc->>Notif: Alert once: reconnect / terminate
+        User->>Svc: Explicit user choice
+        Svc->>Rec: Reconnect authorization OR terminate
+        Svc->>Conn: Release lease on termination
+    end

@@ -1,0 +1,44 @@
+sequenceDiagram
+    participant UI as User / UI
+    participant Svc as Service
+    participant Bridge as Python bridge
+    participant Eng as Reticle engine
+    participant Cam as Camera
+    participant Notif as Notifications
+
+    rect rgb(240, 246, 252)
+        Note over UI,Notif: INITIALIZE
+        UI->>Svc: Start configured session
+        Svc->>Svc: Acquire existing lease
+        Svc->>Notif: Post ongoing notification
+        Svc->>Bridge: Initialize
+        Bridge->>Eng: Run capture session
+        Eng->>Cam: Verify identity / readiness
+        Cam-->>Eng: Ready
+    end
+
+    loop logical count remaining AND session active
+        Eng->>Eng: Wait for scheduler / readiness
+        Eng->>Cam: actTakePicture
+        opt LONG EXPOSURE
+            Cam-->>Eng: 40403 — still capturing
+            Eng->>Cam: awaitTakePicture
+            Cam-->>Eng: Await response
+        end
+        Cam-->>Eng: Capture result (short / long)
+        Eng->>Eng: Resolve retries / finalize once
+        Eng->>Cam: Post-ACK readiness check
+        Cam-->>Eng: Ready or readiness fault
+        Eng-->>Bridge: Frame / session events
+        Bridge-->>Svc: Snapshot update
+        Svc-->>UI: StateFlow snapshot
+        Svc->>Notif: Silent progress update
+    end
+
+    rect rgb(238, 248, 242)
+        Note over UI,Notif: COMPLETE / SAFE TERMINATION
+        Eng-->>Bridge: Terminal summary
+        Bridge-->>Svc: Terminal state
+        Svc->>Svc: Release resources
+        Svc->>Notif: Remove ongoing; alert if completed
+    end

@@ -1,0 +1,23 @@
+sequenceDiagram
+    participant Eng as Engine
+    participant Journal as Durable journal
+    participant Cam as Sony camera
+
+    rect rgb(240, 246, 252)
+        Note over Eng,Cam: WRITE-AHEAD INTENT (Phase 3B Design Only)
+        Eng->>Journal: Persist logical frame ID + shutter intent
+        Journal-->>Eng: Transaction committed
+        Eng->>Cam: Issue capture RPC only after commit
+    end
+
+    alt Outcome known and persisted
+        Cam-->>Eng: Capture outcome
+        Eng->>Journal: Persist outcome exactly once
+        Journal-->>Eng: Commit confirmed
+    else Process killed with unresolved intent
+        Note over Eng,Cam: Remote shutter may have fired or may never have been sent.\nA local transaction cannot make a remote camera operation atomic.
+        Eng->>Journal: After restart: inspect interrupted session
+        Journal-->>Eng: Unresolved intent
+        Eng->>Journal: Finalize AMBIGUOUS exactly once
+        Journal-->>Eng: Restore remaining logical count
+    end

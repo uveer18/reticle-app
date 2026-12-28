@@ -1,0 +1,28 @@
+stateDiagram-v2
+    [*] --> STOPPED
+
+    STOPPED --> STARTING : User starts session
+    STARTING --> ACTIVE : Service owns live engine worker
+    STARTING --> STOPPING : Service setup fails / cancel
+
+    ACTIVE --> ACTIVE : Activity recreation / background / screen off / recovery / awaiting user
+    ACTIVE --> STOPPING : Complete / stop / fatal
+
+    STOPPING --> STOPPED : Cleanup complete
+
+    note right of STOPPED
+        No active session
+    end note
+    note right of STARTING
+        Acquire resources; launch worker
+    end note
+    note right of ACTIVE
+        One session, including recovery.
+        Started + bound connectedDevice service.
+        Screen remains under user control.
+    end note
+    note right of STOPPING
+        Safe stop: close admissions, resolve in-flight RPC.
+        Release network, callbacks, locks and workers.
+        Remove ongoing notification after teardown.
+    end note

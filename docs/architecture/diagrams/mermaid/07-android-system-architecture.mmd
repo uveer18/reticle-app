@@ -1,0 +1,47 @@
+flowchart TB
+    subgraph ANDROID_APP["RETICLE-APP / KOTLIN + COMPOSE"]
+        UI["Compose UI\nConfiguration and decisions"]
+        VM["ViewModel / StateFlow\nLive session projection"]
+        FGS["Foreground service\nOwns one active capture session"]
+        CONN["Connection manager\nNetwork lease / callbacks"]
+        BRIDGE["Python bridge\nSerialized engine events"]
+        NOTIF["Notification controller\nSilent progress / alerts"]
+
+        UI -->|Commands| VM
+        VM -->|State| UI
+        VM --> FGS
+        FGS --> CONN
+        FGS --> BRIDGE
+        FGS --> NOTIF
+    end
+
+    subgraph ANDROID_SYS["ANDROID SYSTEM"]
+        PM["PowerManager\nScoped wake lock if required"]
+        CM["ConnectivityManager\nLocal-only camera network"]
+        NM["NotificationManager\nProgress / Live Updates"]
+    end
+
+    subgraph PYTHON_ENGINE["RETICLE / PYTHON ENGINE (GIT SUBMODULE)"]
+        ORCH["Session orchestrator\nOwns state-machine coordination"]
+        SCHED["Scheduler\nInterval / immediate"]
+        ENG["Capture engine\nReadiness / shutter"]
+        FRAME["Frame lifecycle\nOutcome / budgets"]
+        REC["Recovery\nBounded recovery"]
+        LINK["Sony camera link\nHTTP / SSDP protocol"]
+
+        ORCH --> SCHED
+        ORCH --> ENG
+        ORCH --> FRAME
+        ORCH --> REC
+        ENG --> LINK
+        REC --> LINK
+    end
+
+    CAMERA["Sony A7 II\nRAW saved to camera SD"]
+
+    FGS --> PM
+    CONN --> CM
+    NOTIF --> NM
+    BRIDGE -->|Commands / events| ORCH
+    LINK -->|Camera RPCs| CAMERA
+    CM -.->|Camera Wi-Fi binding| CAMERA
