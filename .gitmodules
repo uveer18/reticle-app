@@ -1,0 +1,3 @@
+[submodule "vendor/reticle"]
+	path = vendor/reticle
+	url = https://github.com/uveer18/Reticle.git
