@@ -109,17 +109,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var lastDiscoveredGen = -1L
         viewModelScope.launch {
             connectionManager.snapshot.collect { conn ->
-                if (conn.state == ConnectionState.BOUND && conn.generation != lastDiscoveredGen) {
-                    lastDiscoveredGen = conn.generation
-                    if (coordinator.serviceState.value == ForegroundServiceState.STOPPED) {
-                        discoverAndVerifyCamera()
-                    } else if (_form.value.pendingUiReconnectFlow) {
-                        _form.update { it.copy(pendingUiReconnectFlow = false) }
-                        coordinator.submitUserDecision(
-                            coordinator.activeSessionId(),
-                            UserInterventionDecision.RECONNECT,
-                        )
+                when (conn.state) {
+                    ConnectionState.BOUND -> {
+                        if (conn.generation != lastDiscoveredGen) {
+                            lastDiscoveredGen = conn.generation
+                            if (coordinator.serviceState.value == ForegroundServiceState.STOPPED) {
+                                discoverAndVerifyCamera()
+                            } else if (_form.value.pendingUiReconnectFlow) {
+                                _form.update { it.copy(pendingUiReconnectFlow = false) }
+                                coordinator.submitUserDecision(
+                                    coordinator.activeSessionId(),
+                                    UserInterventionDecision.RECONNECT,
+                                )
+                            }
+                        }
                     }
+
+                    ConnectionState.DISCONNECTED, ConnectionState.LOST -> {
+                        _form.update {
+                            if (it.pairingBanner?.startsWith("Waiting for Android Wi-Fi approval") == true) {
+                                it.copy(pairingBanner = null)
+                            } else {
+                                it
+                            }
+                        }
+                    }
+
+                    else -> Unit
                 }
             }
         }
@@ -277,6 +293,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } catch (t: Throwable) {
                 CameraDiscoveryResult(ok = false, error = t.message ?: "Discovery error")
+            }
+            if (result.ok) {
+                diagnosticLog.info(
+                    TAG,
+                    "Camera verified: model=${result.modelName ?: result.applicationName}, " +
+                        "udn=${result.udn ?: "none"}, ep=${result.endpoint}, " +
+                        "status=${result.cameraStatus}, ready=${result.readyForCapture}, " +
+                        "storage=${result.storageStatus ?: "unknown"}, raw=${result.rawValidationStatus ?: "-"}, " +
+                        "rttMs=${result.snapshotLatencyMs ?: -1.0}, sim=${result.isSimulated}",
+                )
+            } else {
+                diagnosticLog.warn(TAG, "Camera verification failed: ${result.error}")
             }
             _form.update {
                 it.copy(

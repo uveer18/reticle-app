@@ -191,20 +191,29 @@ class SessionCoordinatorTest {
         val config = SessionConfig(mode = CaptureMode.IMMEDIATE, targetFrames = 2, rawConfirmedOnCamera = true)
 
         repeat(4) { cycle ->
-            connMgr.connectForPairing(creds)
-            netAdapter.lastCallback!!.onAvailable("NET-$cycle")
+            if (connMgr.snapshot.value.state != ConnectionState.BOUND) {
+                connMgr.connectForPairing(creds)
+                netAdapter.lastCallback!!.onAvailable("NET-$cycle")
+            }
             val id = coordinator.startSession(config)
             assertNotNull(id)
             assertEquals(ForegroundServiceState.ACTIVE, coordinator.serviceState.value)
+            assertEquals(LeaseOwner.SERVICE, connMgr.snapshot.value.owner)
             bridge.completeCurrent("COMPLETED")
             assertEquals(ForegroundServiceState.STOPPED, coordinator.serviceState.value)
-            assertEquals(ConnectionState.DISCONNECTED, connMgr.snapshot.value.state)
+            // Healthy BOUND lease is returned to PAIRING so consecutive sessions don't force re-pairing
+            assertEquals(ConnectionState.BOUND, connMgr.snapshot.value.state)
+            assertEquals(LeaseOwner.PAIRING, connMgr.snapshot.value.owner)
         }
+
+        // Explicit user release tears down the single preserved lease exactly once
+        connMgr.release("user done")
+        assertEquals(ConnectionState.DISCONNECTED, connMgr.snapshot.value.state)
 
         assertEquals(4, bridge.startedSessions)
         assertEquals(4, host.wakeLockAcquires)
         assertEquals(4, host.wakeLockReleases)
         assertEquals(4, host.serviceStops)
-        assertEquals(4, netAdapter.unregisterCount)
+        assertEquals(1, netAdapter.unregisterCount)
     }
 }

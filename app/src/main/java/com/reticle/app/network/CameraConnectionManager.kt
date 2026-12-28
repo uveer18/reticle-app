@@ -166,6 +166,28 @@ class CameraConnectionManager(
     }
 
     /**
+     * Return a healthy BOUND lease from Foreground Service back to PAIRING so the
+     * user can configure and start another session without re-pairing, until they
+     * explicitly tap Release. If the lease is not BOUND (e.g., LOST), releases it.
+     */
+    fun returnLeaseToPairingOrRelease(reason: String) {
+        val shouldRelease: Boolean
+        synchronized(lock) {
+            val current = _snapshot.value
+            if (current.state == ConnectionState.BOUND && current.owner == LeaseOwner.SERVICE) {
+                _snapshot.value = current.copy(owner = LeaseOwner.PAIRING)
+                diagnosticLog.info(TAG, "Returned healthy camera Wi-Fi lease (gen=${current.generation}) to PAIRING ($reason)")
+                shouldRelease = false
+            } else {
+                shouldRelease = current.owner == LeaseOwner.SERVICE
+            }
+        }
+        if (shouldRelease) {
+            release(reason)
+        }
+    }
+
+    /**
      * Engine-authorized recovery attempt: transitions LOST -> CONNECTING once
      * and blocks synchronously up to [timeoutMs] on the Python worker thread.
      *
@@ -458,7 +480,6 @@ class CameraConnectionManager(
             boundNetworkToken = null
             hadMulticast = multicastHeld
             multicastHeld = false
-            adapter.bindProcessToNetwork(null)
             _snapshot.value = current.copy(
                 state = ConnectionState.LOST,
                 localIpv4 = null,
@@ -468,11 +489,15 @@ class CameraConnectionManager(
             eventListener = listener
         }
 
+        // Notify Python bridge to gate new sockets & close active pools BEFORE clearing
+        // process network binding, narrowing the binding-transition window alongside
+        // per-socket camera-interface source-IP binding.
+        eventListener?.onNetworkLost(gen)
+        adapter.bindProcessToNetwork(null)
         if (hadMulticast) {
             adapter.releaseMulticastLock()
         }
         diagnosticLog.warn(TAG, "Camera Wi-Fi lost (gen=$gen); process unbound and capture admissions gated")
-        eventListener?.onNetworkLost(gen)
     }
 
     private fun handleUnavailable(gen: Long, errorMessage: String = "Camera Wi-Fi approval rejected or timed out") {

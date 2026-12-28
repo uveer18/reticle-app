@@ -293,9 +293,34 @@ class SessionCoordinator(
 
     private fun onEngineSnapshot(sessionId: String, snapshot: SessionSnapshot) {
         val host: ServiceHostCallbacks?
+        val previous = _sessionSnapshot.value
         synchronized(lock) {
             if (activeSessionId != sessionId) return
             host = hostCallbacks
+        }
+        if (snapshot.finalizedFrames != previous.finalizedFrames ||
+            snapshot.sessionState != previous.sessionState ||
+            snapshot.recoveryState != previous.recoveryState
+        ) {
+            diagnosticLog.info(
+                TAG,
+                "Snapshot[$sessionId] state=${snapshot.sessionState} eng=${snapshot.engineState} " +
+                    "rec=${snapshot.recoveryState}(ep=${snapshot.recoveryEpisodes},att=${snapshot.recoveryAttempts}) " +
+                    "frames=${snapshot.finalizedFrames}/${snapshot.targetFrames} " +
+                    "(ACK=${snapshot.acknowledged},FAIL=${snapshot.failed},AMB=${snapshot.ambiguous}) " +
+                    "elapsed=${snapshot.elapsedSeconds}s sim=${snapshot.isSimulated}",
+            )
+        }
+        snapshot.summary?.let { s ->
+            diagnosticLog.info(
+                TAG,
+                "Summary[$sessionId] final=${s.finalState} frames=${s.finalizedFrames}/${s.targetFrames} " +
+                    "ACK=${s.acknowledged} FAIL=${s.failed} AMB=${s.ambiguous} retries=${s.retries} " +
+                    "apiTotal=${s.totalApiRequests} apiMaxFrame=${s.maxApiRequestsPerFrame} " +
+                    "rec=${s.successfulRecoveries}/${s.recoveryEpisodes}(att=${s.recoveryAttempts},int=${s.userInterventions}) " +
+                    "missed=${s.missedSlots} late=${s.lateDispatches} rebased=${s.rebasedCount} " +
+                    "elapsed=${s.elapsedSeconds}s raw=${s.rawValidationStatus} reason=${s.terminationReason}",
+            )
         }
         _sessionSnapshot.value = snapshot
         host?.onSessionSnapshot(snapshot)
@@ -344,7 +369,9 @@ class SessionCoordinator(
             pythonBridge.stopDebugSimulator()
         }
         if (releaseLease && connectionManager.snapshot.value.owner == LeaseOwner.SERVICE) {
-            connectionManager.release("session $sessionId ended: $reason")
+            // Preserve healthy BOUND Wi-Fi lease for user-initiated follow-up sessions;
+            // automatically release if network was LOST (e.g. recovery terminated).
+            connectionManager.returnLeaseToPairingOrRelease("session $sessionId ended: $reason")
         }
         host?.onReleaseWakeLock(sessionId)
 

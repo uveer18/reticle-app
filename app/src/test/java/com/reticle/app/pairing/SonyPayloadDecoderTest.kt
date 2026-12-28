@@ -22,7 +22,22 @@ import java.nio.charset.StandardCharsets
 class SonyPayloadDecoderTest {
 
     @Test
-    fun decodesSonyW01QrPayload() {
+    fun decodesSonyW01QrPayloadWithShortSuffixAndModel() {
+        // Real Sony A7 II Smart Remote Control SR/4.30 W01 QR format: S=4-char suffix, C=model
+        val raw = "W01:S:fEE0;P:SuperSecret123;C:ILCE-7M2;M:9E50D15C5474;"
+        val result = SonyPayloadDecoder.decodeQrPayload(raw)
+        assertTrue(result is PayloadDecodeResult.Supported)
+        val creds = (result as PayloadDecodeResult.Supported).credentials
+        assertEquals("DIRECT-fEE0:ILCE-7M2", creds.ssid)
+        assertEquals("SuperSecret123", creds.password)
+        assertEquals("ILCE-7M2", creds.modelHint)
+        assertEquals(PairingSource.QR, creds.source)
+        // Password must never appear in toString()
+        assertFalse(creds.toString().contains("SuperSecret123"))
+    }
+
+    @Test
+    fun decodesSonyW01QrPayloadWithFullDirectSsid() {
         val raw = "W01:S:DIRECT-a1B2:ILCE-7M2;P:SuperSecret123;C:01;M:AA:BB:CC:DD:EE:FF;"
         val result = SonyPayloadDecoder.decodeQrPayload(raw)
         assertTrue(result is PayloadDecodeResult.Supported)
@@ -31,7 +46,6 @@ class SonyPayloadDecoderTest {
         assertEquals("SuperSecret123", creds.password)
         assertEquals(PairingSource.QR, creds.source)
         assertFalse(creds.hardwareVerifiedFormat)
-        // Password must never appear in toString()
         assertFalse(creds.toString().contains("SuperSecret123"))
     }
 
@@ -90,9 +104,10 @@ class SonyPayloadDecoderTest {
 
     @Test
     fun diagnosticLogRedactsSecrets() {
-        val sanitized = DiagnosticLog.sanitize("Connecting password=MySecret99 P:HiddenPass; done")
+        val sanitized = DiagnosticLog.sanitize("Connecting password=MySecret99 P:HiddenPass; ep=http://192.168.122.1:8080/sony/camera done")
         assertFalse(sanitized.contains("MySecret99"))
         assertFalse(sanitized.contains("HiddenPass"))
+        assertTrue(sanitized.contains("http://192.168.122.1:8080/sony/camera"))
         assertTrue(sanitized.contains("[REDACTED]"))
     }
 

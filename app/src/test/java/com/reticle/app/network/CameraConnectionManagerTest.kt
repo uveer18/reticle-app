@@ -227,6 +227,42 @@ class CameraConnectionManagerTest {
     }
 
     @Test
+    fun networkLossNotifiesBridgeBeforeUnbindingProcessNetwork() {
+        val order = mutableListOf<String>()
+        val adapter = object : PlatformNetworkAdapter {
+            var cb: PlatformNetworkCallback? = null
+            override fun requestCameraWifi(ssid: String, password: String, timeoutMs: Long, callback: PlatformNetworkCallback): PlatformNetworkHandle {
+                cb = callback
+                return FakeNetworkHandle(1)
+            }
+
+            override fun unregisterCallback(handle: PlatformNetworkHandle) {}
+            override fun bindProcessToNetwork(networkToken: Any?): Boolean {
+                if (networkToken == null) order.add("UNBIND_PROCESS")
+                return true
+            }
+
+            override fun extractLocalIpv4(networkToken: Any): String = "192.168.122.10"
+            override fun acquireMulticastLock(): Boolean = true
+            override fun releaseMulticastLock() {}
+        }
+
+        val mgr = CameraConnectionManager(adapter, DiagnosticLog())
+        mgr.setEventListener(object : ConnectionEventListener {
+            override fun onNetworkBound(generation: Long, localIpv4: String?) {}
+            override fun onNetworkLost(generation: Long) {
+                order.add("NOTIFY_BRIDGE_LOST")
+            }
+        })
+
+        mgr.connectForPairing(testCreds)
+        adapter.cb!!.onAvailable("NET-1")
+        adapter.cb!!.onLost("NET-1")
+
+        assertEquals(listOf("NOTIFY_BRIDGE_LOST", "UNBIND_PROCESS"), order)
+    }
+
+    @Test
     fun refusesFallbackWhenBindProcessToNetworkFails() {
         val adapter = FakePlatformNetworkAdapter().apply { bindResult = false }
         val mgr = CameraConnectionManager(adapter, DiagnosticLog())

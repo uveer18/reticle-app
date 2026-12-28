@@ -308,6 +308,24 @@ class AndroidBridgeIntegrationTests(unittest.TestCase):
         self.assertIn("blocked cellular fallback", result.transport_error or "")
         guard.close_all()
 
+    def test_source_ip_binding_blocks_unbound_or_missing_interface_sockets(self) -> None:
+        # 1. Bound flag True but missing local Wi-Fi IPv4 -> refused before socket creation
+        guard_no_ip = _SocketPoolGuard(is_simulated=False, network_bound=True, local_ipv4=None)
+        client_no_ip = AndroidRpcClient("http://192.168.122.1:8080/sony/camera", guard=guard_no_ip)
+        res_no_ip = client_no_ip.call("getEvent", [False])
+        self.assertFalse(res_no_ip.ok)
+        self.assertIn("local IPv4 unavailable", res_no_ip.transport_error or "")
+        guard_no_ip.close_all()
+
+        # 2. Bound to an IP not owned by any active OS interface (simulates wlan0 disappearing mid-call)
+        # -> kernel rejects bind() immediately instead of falling back to default/cellular route!
+        guard_stale_ip = _SocketPoolGuard(is_simulated=False, network_bound=True, local_ipv4="192.0.2.254")
+        client_stale = AndroidRpcClient("http://192.168.122.1:8080/sony/camera", guard=guard_stale_ip)
+        res_stale = client_stale.call("getEvent", [False], timeout=1.0)
+        self.assertFalse(res_stale.ok)
+        self.assertIsNotNone(res_stale.transport_error)
+        guard_stale_ip.close_all()
+
     def test_raw_gate_and_critical_storage_trigger_intervention_and_terminate(self) -> None:
         server = ControllableSonyServer()
         server.storage_status = "No Media"

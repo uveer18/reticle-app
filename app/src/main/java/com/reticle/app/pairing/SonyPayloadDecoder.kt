@@ -83,8 +83,22 @@ object SonyPayloadDecoder {
             }
         }
         return PayloadDecodeResult.Unsupported(
-            "NFC tag did not contain a supported WSC (application/vnd.wfa.wsc) or Sony W01 credential record; enter SSID and password manually"
+            "NFC tag did not contain a supported WSC (application/vnd.wfa.wsc) or Sony W01 credential record " +
+                "(records=${describeNdefStructure(message)}); enter SSID and password manually"
         )
+    }
+
+    /** Non-secret structural summary (TNF + MIME/RTD type + byte length only; never payload bytes). */
+    internal fun describeNdefStructure(message: NdefMessage): String {
+        return message.records.joinToString(",") { rec ->
+            val typeStr = when (rec.tnf) {
+                NdefRecord.TNF_MIME_MEDIA, NdefRecord.TNF_EXTERNAL_TYPE ->
+                    String(rec.type, StandardCharsets.US_ASCII)
+                NdefRecord.TNF_WELL_KNOWN -> "RTD:${rec.type.joinToString("") { "%02x".format(it) }}"
+                else -> "TNF:${rec.tnf}"
+            }
+            "$typeStr(${rec.payload?.size ?: 0}B)"
+        }
     }
 
     fun decodeNdefRecord(record: NdefRecord): PayloadDecodeResult {
@@ -165,24 +179,57 @@ object SonyPayloadDecoder {
     internal fun decodeSonyW01(payload: String, source: PairingSource): PayloadDecodeResult {
         val body = payload.substring(4)
         val fields = parseEscapedKeyValueSegments(body)
-        val ssid = fields["S"]?.trim()
+        val rawS = fields["S"]?.trim()
         val password = fields["P"]
-        val modelHint = fields["M"]?.trim()?.takeIf { it.isNotEmpty() }
+        val rawC = fields["C"]?.trim()?.takeIf { it.isNotEmpty() }
+        val rawM = fields["M"]?.trim()?.takeIf { it.isNotEmpty() }
 
-        if (ssid.isNullOrBlank() || password.isNullOrEmpty()) {
+        val modelHint = pickSonyModelField(rawC, rawM)
+        val resolvedSsid = resolveSonyDirectSsid(rawS, modelHint)
+
+        if (resolvedSsid.isNullOrBlank() || password.isNullOrEmpty()) {
             return PayloadDecodeResult.Unsupported(
-                "Sony W01 payload missing SSID or passphrase; enter credentials manually"
+                "Sony W01 payload missing SSID or passphrase (keys=${fields.keys.sorted()}); enter credentials manually"
             )
         }
         return PayloadDecodeResult.Supported(
             PairingCredentials(
-                ssid = ssid,
+                ssid = resolvedSsid,
                 password = password,
                 source = source,
                 modelHint = modelHint,
                 hardwareVerifiedFormat = false,
             )
         )
+    }
+
+    /**
+     * Sony Smart Remote Control W01 QR codes encode only the 4-character suffix
+     * in `S:` (e.g. `fEE0`) and the camera model in `C:` or `M:` (e.g. `ILCE-7M2`),
+     * while the broadcast Wi-Fi Direct SSID is `DIRECT-<S>:<Model>` (e.g. `DIRECT-fEE0:ILCE-7M2`).
+     */
+    private fun resolveSonyDirectSsid(rawS: String?, modelHint: String?): String? {
+        if (rawS.isNullOrBlank()) return null
+        if (rawS.startsWith("DIRECT-", ignoreCase = true)) return rawS
+        if (!modelHint.isNullOrBlank()) {
+            return "DIRECT-$rawS:$modelHint"
+        }
+        return rawS
+    }
+
+    private fun pickSonyModelField(rawC: String?, rawM: String?): String? {
+        val macRegex = Regex("^[0-9A-Fa-f]{12}$|^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+        val shortCodeRegex = Regex("^[0-9A-Fa-f]{1,4}$")
+        fun isLikelyModel(value: String?): Boolean {
+            if (value.isNullOrBlank()) return false
+            if (macRegex.matches(value) || shortCodeRegex.matches(value)) return false
+            return value.any { it.isLetter() }
+        }
+        return when {
+            isLikelyModel(rawC) -> rawC
+            isLikelyModel(rawM) -> rawM
+            else -> null
+        }
     }
 
     internal fun decodeStandardWifiQr(payload: String, source: PairingSource): PayloadDecodeResult {

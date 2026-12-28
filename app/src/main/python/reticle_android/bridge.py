@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from engine.camera import (
     CameraIdentity,
@@ -129,6 +130,28 @@ class _SocketPoolGuard:
                 pass
 
 
+class _SourceAddressHttpAdapter(HTTPAdapter):
+    """HTTPAdapter binding every outbound socket to the camera Wi-Fi local IPv4.
+
+    Eliminates TOCTOU races between Python's ``is_network_bound()`` check and
+    Android's ``bindProcessToNetwork(null)``: even if the process binding clears
+    mid-call, a socket bound to the camera Wi-Fi interface IPv4 cannot silently
+    fall back to cellular ``rmnet_data*``.
+    """
+
+    def __init__(self, source_ip: str, **kwargs: Any) -> None:
+        self._source_address = (source_ip, 0)
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, connections: int, maxsize: int, block: bool = False, **pool_kwargs: Any) -> Any:
+        pool_kwargs["source_address"] = self._source_address
+        return super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
+    def proxy_manager_for(self, proxy: str, **proxy_kwargs: Any) -> Any:
+        proxy_kwargs["source_address"] = self._source_address
+        return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+
 class AndroidRpcClient(RpcClient):
     """RpcClient that enforces camera-network binding and tracks session teardown."""
 
@@ -136,8 +159,16 @@ class AndroidRpcClient(RpcClient):
         sess = requests.Session()
         # Disable trust_env so Android proxy/env settings never hijack local camera HTTP.
         sess.trust_env = False
+        self._bound_source_ip: str | None = None
         super().__init__(endpoint, recorder=recorder, session=sess)
         self._guard = guard
+        if not self.is_simulated:
+            local_ip = guard.local_ipv4
+            if local_ip:
+                adapter = _SourceAddressHttpAdapter(local_ip)
+                sess.mount("http://", adapter)
+                sess.mount("https://", adapter)
+                self._bound_source_ip = local_ip
         guard.register_session(sess)
 
     def call(
@@ -148,16 +179,34 @@ class AndroidRpcClient(RpcClient):
         version: str = "1.0",
         timeout: float = DEFAULT_TIMEOUT,
     ) -> RpcResult:
-        if not self.is_simulated and not self._guard.is_network_bound():
-            return RpcResult(
-                method=method,
-                endpoint=self.endpoint,
-                http_status=None,
-                latency_ms=0.0,
-                payload=None,
-                transport_error="camera Wi-Fi network not bound (blocked cellular fallback)",
-                timed_out=False,
-            )
+        if not self.is_simulated:
+            if not self._guard.is_network_bound():
+                return RpcResult(
+                    method=method,
+                    endpoint=self.endpoint,
+                    http_status=None,
+                    latency_ms=0.0,
+                    payload=None,
+                    transport_error="camera Wi-Fi network not bound (blocked cellular fallback)",
+                    timed_out=False,
+                )
+            # Ensure outbound socket is source-bound to the current camera Wi-Fi IPv4.
+            current_ip = self._guard.local_ipv4
+            if not current_ip:
+                return RpcResult(
+                    method=method,
+                    endpoint=self.endpoint,
+                    http_status=None,
+                    latency_ms=0.0,
+                    payload=None,
+                    transport_error="camera Wi-Fi local IPv4 unavailable (refusing unbound socket)",
+                    timed_out=False,
+                )
+            if current_ip != self._bound_source_ip:
+                adapter = _SourceAddressHttpAdapter(current_ip)
+                self.session.mount("http://", adapter)
+                self.session.mount("https://", adapter)
+                self._bound_source_ip = current_ip
         return super().call(method, params, version=version, timeout=timeout)
 
 
@@ -315,6 +364,9 @@ class AndroidCameraLink:
         try:
             if not local_ipv4:
                 return []
+            desc_adapter = _SourceAddressHttpAdapter(local_ipv4)
+            desc_session.mount("http://", desc_adapter)
+            desc_session.mount("https://", desc_adapter)
             items = _ssdp.discover(local_ipv4, mx=2, attempts=2, settle_seconds=0.8)
             for item in items:
                 if not self._guard.is_network_bound():
@@ -771,6 +823,21 @@ def discover_and_verify_json(
             return json.dumps({"ok": False, "endpoint": endpoint, "error": err or "Identity verification failed"})
 
         snap = link.read_snapshot(timeout=8.0)
+        # On Sony A7 II (Smart Remote Control SR/4.30), camera boots NotReady until startRecMode.
+        # Use the authoritative engine policy settle window (zero shutter calls) to confirm readiness.
+        if snap.ok and snap.camera_status == "NotReady" and not snap.critical_intervention_reason:
+            rec_ok, _ = link.ensure_rec_mode(timeout=8.0)
+            if rec_ok:
+                settle_deadline = time.monotonic() + DEFAULT_POLICY.rec_mode_settle_timeout_s
+                while True:
+                    snap = link.read_snapshot(timeout=8.0)
+                    if snap.is_ready_for_capture or snap.critical_intervention_reason or not snap.ok:
+                        break
+                    remaining = settle_deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(DEFAULT_POLICY.rec_mode_settle_interval_s, remaining))
+
         raw_res = link.ensure_raw_capture(enforce=False, timeout=8.0)
         return json.dumps(
             {
