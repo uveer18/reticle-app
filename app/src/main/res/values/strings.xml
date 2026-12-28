@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Reticle</string>
+    <string name="channel_progress_name">Capture Session Progress</string>
+    <string name="channel_progress_desc">Silent ongoing progress and Live Updates for active camera capture sessions</string>
+    <string name="channel_alerts_name">Capture Session Alerts</string>
+    <string name="channel_alerts_desc">Alerts when a capture session completes or requires user intervention</string>
+</resources>

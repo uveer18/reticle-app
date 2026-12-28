@@ -1,0 +1,24 @@
+# Build artifacts
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Local environment config
+local.properties
+.idea/
+*.iml
+.cxx/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Logs / traces
+artifacts/
+*.log
