@@ -8,38 +8,49 @@ import com.reticle.app.BuildConfig
 import com.reticle.app.ReticleApplication
 import com.reticle.app.bridge.BridgeNetworkHooks
 import com.reticle.app.diagnostics.DiagnosticEntry
+import com.reticle.app.model.AccentMode
+import com.reticle.app.model.AppearancePreferences
 import com.reticle.app.model.CameraDiscoveryResult
 import com.reticle.app.model.CaptureMode
 import com.reticle.app.model.ConnectionSnapshot
 import com.reticle.app.model.ConnectionState
 import com.reticle.app.model.ForegroundServiceState
+import com.reticle.app.model.InterruptedSessionProjection
 import com.reticle.app.model.NotificationDeliveryStatus
 import com.reticle.app.model.PairingCredentials
 import com.reticle.app.model.RuntimeDiagnostics
 import com.reticle.app.model.SessionConfig
 import com.reticle.app.model.SessionSnapshot
+import com.reticle.app.model.ThemeMode
 import com.reticle.app.model.UserInterventionDecision
 import com.reticle.app.pairing.PayloadDecodeResult
 import com.reticle.app.pairing.QrScannerAvailability
 import com.reticle.app.pairing.SonyPayloadDecoder
 import com.reticle.app.service.CaptureForegroundService
+import com.reticle.app.ui.components.WheelSpecs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 data class PrototypeFormState(
     val ssidInput: String = "",
     val passwordInput: String = "",
     val pairingBanner: String? = null,
     val fallbackToManualNotice: String? = null,
+    val qrErrorMessage: String? = null,
+    val manualErrorMessage: String? = null,
     val isDiscovering: Boolean = false,
     val discoveryResult: CameraDiscoveryResult? = null,
+    val lastVerifiedCameraId: String? = null,
+    val canRetryLastPairing: Boolean = false,
     val mode: CaptureMode = CaptureMode.INTERVAL,
-    val targetFramesInput: String = "5",
-    val intervalSecondsInput: String = "5",
+    val targetFramesInput: String = "120",
+    val intervalSecondsInput: String = "5.0",
     val rawConfirmedOnCamera: Boolean = false,
     val requireRaw: Boolean = true,
     val autoRefillImmediate: Boolean = true,
@@ -47,14 +58,19 @@ data class PrototypeFormState(
     val debugSimEndpoint: String? = null,
     val showDiagnostics: Boolean = false,
     val pendingUiReconnectFlow: Boolean = false,
+    val hasCompletedOpening: Boolean = false,
+    val notificationPermissionPrompted: Boolean = false,
 )
 
 /**
  * Lifecycle-aware ViewModel projecting state from Reticle's subsystems.
  *
- * Strictly obeys Section 4:
+ * Strictly obeys Phase 3A & 3C ownership contracts:
  * - Never executes camera RPCs on the UI thread or owns the engine worker.
  * - Never independently mutates capture engine states.
+ * - Invalidates RAW confirmation on disconnect, camera identity change, or recovery.
+ * - Ignores stale/late camera discovery callbacks via monotonic generation tracking.
+ * - Never logs Wi-Fi passwords or persists credentials in saved UI state.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -65,6 +81,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val notificationController = app.notificationController
     private val qrScanner = app.qrScannerCoordinator
     private val diagnosticLog = app.diagnosticLog
+    private val preferencesRepository = app.preferencesRepository
 
     val serviceState: StateFlow<ForegroundServiceState> = coordinator.serviceState
     val sessionSnapshot: StateFlow<SessionSnapshot> = coordinator.sessionSnapshot
@@ -72,6 +89,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val notificationStatus: StateFlow<NotificationDeliveryStatus> = notificationController.deliveryStatus
     val qrAvailability: StateFlow<QrScannerAvailability> = qrScanner.availability
     val diagnosticEntries: StateFlow<List<DiagnosticEntry>> = diagnosticLog.entries
+    val preferences: StateFlow<AppearancePreferences> = preferencesRepository.preferences
+
+    // Phase 3B durable journal is not yet integrated in this checkout; keep read-only projection null.
+    private val _interruptedSession = MutableStateFlow<InterruptedSessionProjection?>(null)
+    val interruptedSession: StateFlow<InterruptedSessionProjection?> = _interruptedSession.asStateFlow()
 
     private val _diagnostics = MutableStateFlow(RuntimeDiagnostics())
     val diagnostics: StateFlow<RuntimeDiagnostics> = _diagnostics.asStateFlow()
@@ -79,10 +101,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _form = MutableStateFlow(PrototypeFormState())
     val form: StateFlow<PrototypeFormState> = _form.asStateFlow()
 
+    // In-memory only for connection-only Retry on 07; never persisted or logged.
+    @Volatile
+    private var lastAttemptedCredentials: PairingCredentials? = null
+
+    private val discoveryGeneration = AtomicLong(0L)
+
     init {
         initializeRuntimeAsync()
         checkQrModuleWhileOnline()
         observeConnectionForDiscovery()
+        observeSessionForRawInvalidation()
     }
 
     private fun initializeRuntimeAsync() {
@@ -125,12 +154,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    ConnectionState.DISCONNECTED, ConnectionState.LOST -> {
-                        _form.update {
-                            if (it.pairingBanner?.startsWith("Waiting for Android Wi-Fi approval") == true) {
-                                it.copy(pairingBanner = null)
-                            } else {
-                                it
+                    ConnectionState.DISCONNECTED -> {
+                        // Invalidate in-flight discovery and clear previous camera confirmation on disconnect.
+                        discoveryGeneration.incrementAndGet()
+                        val usingSim = _form.value.useDebugSimulator && BuildConfig.ENABLE_DEBUG_SIMULATOR
+                        if (!usingSim) {
+                            _form.update { current ->
+                                current.copy(
+                                    isDiscovering = false,
+                                    discoveryResult = null,
+                                    rawConfirmedOnCamera = false,
+                                    pairingBanner = if (current.pairingBanner?.startsWith("Waiting for Android Wi-Fi approval") == true) {
+                                        null
+                                    } else {
+                                        current.pairingBanner
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    ConnectionState.LOST -> {
+                        // Invalidate RAW confirmation on Wi-Fi interruption.
+                        val usingSim = _form.value.useDebugSimulator && BuildConfig.ENABLE_DEBUG_SIMULATOR
+                        if (!usingSim) {
+                            _form.update { current ->
+                                current.copy(
+                                    rawConfirmedOnCamera = false,
+                                    pairingBanner = if (current.pairingBanner?.startsWith("Waiting for Android Wi-Fi approval") == true) {
+                                        null
+                                    } else {
+                                        current.pairingBanner
+                                    },
+                                )
                             }
                         }
                     }
@@ -141,27 +197,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun observeSessionForRawInvalidation() {
+        var lastSessionId = ""
+        var lastRecoveryEpisodes = 0
+        viewModelScope.launch {
+            coordinator.sessionSnapshot.collect { snap ->
+                if (snap.sessionId != lastSessionId) {
+                    lastSessionId = snap.sessionId
+                    lastRecoveryEpisodes = snap.recoveryEpisodes
+                } else if (snap.recoveryEpisodes > lastRecoveryEpisodes || snap.isRecovering) {
+                    lastRecoveryEpisodes = snap.recoveryEpisodes
+                    if (_form.value.rawConfirmedOnCamera) {
+                        diagnosticLog.info(TAG, "Invalidated RAW confirmation following recovery episode")
+                        _form.update { it.copy(rawConfirmedOnCamera = false) }
+                    }
+                }
+            }
+        }
+    }
+
     fun refreshDiagnostics() {
         notificationController.refreshCapabilities()
         _diagnostics.value = pythonBridge.currentDiagnostics()
     }
 
-    fun updateSsid(value: String) = _form.update { it.copy(ssidInput = value) }
-    fun updatePassword(value: String) = _form.update { it.copy(passwordInput = value) }
+    // ---- Preferences (theme, accent, motion, haptics only)
+
+    fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
+    fun setAccentMode(mode: AccentMode) = preferencesRepository.setAccentMode(mode)
+    fun setCustomAccentArgb(argb: Int) = preferencesRepository.setCustomAccentArgb(argb)
+    fun setMotionEnabled(enabled: Boolean) = preferencesRepository.setMotionEnabled(enabled)
+    fun setHapticsEnabled(enabled: Boolean) = preferencesRepository.setHapticsEnabled(enabled)
+
+    // ---- Form actions (preserved + Phase 3C wheel/mode helpers)
+
+    fun updateSsid(value: String) = _form.update { it.copy(ssidInput = value, manualErrorMessage = null) }
+    fun updatePassword(value: String) = _form.update { it.copy(passwordInput = value, manualErrorMessage = null) }
+    fun clearManualPassword() = _form.update { it.copy(passwordInput = "") }
+    fun clearQrError() = _form.update { it.copy(qrErrorMessage = null) }
+    fun clearManualError() = _form.update { it.copy(manualErrorMessage = null) }
+    fun markOpeningCompleted() = _form.update { it.copy(hasCompletedOpening = true) }
+    fun markNotificationPermissionPrompted() = _form.update { it.copy(notificationPermissionPrompted = true) }
+
     fun updateMode(mode: CaptureMode) = _form.update { it.copy(mode = mode) }
+
+    fun selectCaptureMode(mode: CaptureMode, autoRefillImmediate: Boolean) {
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        _form.update {
+            it.copy(
+                mode = mode,
+                autoRefillImmediate = autoRefillImmediate,
+                // Preserve last valid intervalSecondsInput across mode switches.
+            )
+        }
+    }
+
     fun updateTargetFrames(value: String) = _form.update { it.copy(targetFramesInput = value) }
+
+    fun updateTargetFramesInt(frames: Int) {
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        val clamped = frames.coerceIn(WheelSpecs.MIN_FRAMES, WheelSpecs.MAX_FRAMES)
+        _form.update { it.copy(targetFramesInput = clamped.toString()) }
+    }
+
     fun updateIntervalSeconds(value: String) = _form.update { it.copy(intervalSecondsInput = value) }
-    fun updateRawConfirmed(confirmed: Boolean) = _form.update { it.copy(rawConfirmedOnCamera = confirmed) }
+
+    fun updateIntervalTenths(tenths: Int) {
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        val clamped = tenths.coerceIn(WheelSpecs.MIN_INTERVAL_TENTHS, WheelSpecs.MAX_INTERVAL_TENTHS)
+        val formatted = String.format(Locale.US, "%.1f", clamped / 10.0)
+        _form.update { it.copy(intervalSecondsInput = formatted) }
+    }
+
+    fun updateRawConfirmed(confirmed: Boolean) {
+        // Lock RAW confirmation during active capture.
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        _form.update { it.copy(rawConfirmedOnCamera = confirmed) }
+    }
+
     fun updateRequireRaw(requireRaw: Boolean) = _form.update { it.copy(requireRaw = requireRaw) }
     fun updateAutoRefillImmediate(autoRefill: Boolean) = _form.update { it.copy(autoRefillImmediate = autoRefill) }
     fun toggleDiagnostics() = _form.update { it.copy(showDiagnostics = !it.showDiagnostics) }
 
     fun toggleDebugSimulator(enabled: Boolean) {
         if (!BuildConfig.ENABLE_DEBUG_SIMULATOR) return
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        discoveryGeneration.incrementAndGet()
         _form.update {
             it.copy(
                 useDebugSimulator = enabled,
                 discoveryResult = null,
+                rawConfirmedOnCamera = false,
                 pairingBanner = if (enabled) "DEBUG SIMULATOR enabled (loopback test double, NOT physical hardware)" else null,
             )
         }
@@ -176,36 +302,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             viewModelScope.launch(Dispatchers.IO) {
                 pythonBridge.stopDebugSimulator()
-                _form.update { it.copy(debugSimEndpoint = null, discoveryResult = null) }
+                _form.update { it.copy(debugSimEndpoint = null, discoveryResult = null, rawConfirmedOnCamera = false) }
             }
         }
     }
 
-    // ---- Pairing workflow (Diagram 09)
+    // ---- Pairing workflow (Diagram 09 + Phase 3C screens 02-07)
 
-    fun connectManual() {
+    fun connectManual(): Boolean {
         val current = _form.value
-        when (val result = SonyPayloadDecoder.validateManual(current.ssidInput, current.passwordInput)) {
-            is PayloadDecodeResult.Supported -> beginPairing(result.credentials)
-            is PayloadDecodeResult.Unsupported -> _form.update {
-                it.copy(fallbackToManualNotice = result.reason)
+        return when (val result = SonyPayloadDecoder.validateManual(current.ssidInput, current.passwordInput)) {
+            is PayloadDecodeResult.Supported -> {
+                _form.update { it.copy(manualErrorMessage = null, passwordInput = "") }
+                beginPairing(result.credentials)
+                true
+            }
+
+            is PayloadDecodeResult.Unsupported -> {
+                _form.update {
+                    it.copy(
+                        fallbackToManualNotice = result.reason,
+                        manualErrorMessage = result.reason,
+                    )
+                }
+                false
             }
         }
     }
 
-    fun scanQrCode() {
+    fun scanQrCode(onAccepted: (() -> Unit)? = null) {
         viewModelScope.launch {
-            _form.update { it.copy(pairingBanner = "Launching Google Code Scanner…", fallbackToManualNotice = null) }
+            _form.update {
+                it.copy(
+                    pairingBanner = "Launching Google Code Scanner…",
+                    fallbackToManualNotice = null,
+                    qrErrorMessage = null,
+                )
+            }
             when (val decoded = qrScanner.scanAndDecode()) {
                 is PayloadDecodeResult.Supported -> {
                     _form.update {
                         it.copy(
                             ssidInput = decoded.credentials.ssid,
                             passwordInput = "",
-                            pairingBanner = "QR decoded for '${decoded.credentials.ssid}' (unverified on hardware until tested)",
+                            qrErrorMessage = null,
+                            pairingBanner = "QR decoded for '${decoded.credentials.ssid}'",
                         )
                     }
                     beginPairing(decoded.credentials)
+                    onAccepted?.invoke()
                 }
 
                 is PayloadDecodeResult.Unsupported -> {
@@ -213,6 +358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             pairingBanner = null,
                             fallbackToManualNotice = decoded.reason,
+                            qrErrorMessage = decoded.reason,
                         )
                     }
                 }
@@ -228,7 +374,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ssidInput = result.credentials.ssid,
                         passwordInput = "",
                         fallbackToManualNotice = null,
-                        pairingBanner = "NFC decoded for '${result.credentials.ssid}' (unverified on hardware until tested)",
+                        pairingBanner = "NFC decoded for '${result.credentials.ssid}'",
                     )
                 }
                 beginPairing(result.credentials)
@@ -246,30 +392,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun beginPairing(credentials: PairingCredentials) {
+        lastAttemptedCredentials = credentials
+        discoveryGeneration.incrementAndGet()
         _form.update {
             it.copy(
                 fallbackToManualNotice = null,
+                manualErrorMessage = null,
+                qrErrorMessage = null,
                 discoveryResult = null,
+                rawConfirmedOnCamera = false,
+                canRetryLastPairing = true,
                 pairingBanner = "Waiting for Android Wi-Fi approval for '${credentials.ssid}'…",
             )
         }
         connectionManager.connectForPairing(credentials)
     }
 
+    /**
+     * Retries only the camera Wi-Fi connection using the last validated credentials
+     * (`07 · Connection failed`). Never triggers a capture session.
+     */
+    fun retryLastConnection(): Boolean {
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return false
+        val creds = lastAttemptedCredentials ?: return false
+        beginPairing(creds)
+        return true
+    }
+
+    /**
+     * Cancels pending connection and/or camera discovery (`06 · Connecting`),
+     * bumping generation so any late callbacks from the cancelled attempt are ignored.
+     */
+    fun cancelConnecting() {
+        discoveryGeneration.incrementAndGet()
+        if (coordinator.serviceState.value == ForegroundServiceState.STOPPED) {
+            connectionManager.release("Connection cancelled by user", clearCredentials = false)
+        }
+        _form.update {
+            it.copy(
+                isDiscovering = false,
+                discoveryResult = null,
+                rawConfirmedOnCamera = false,
+                pairingBanner = null,
+            )
+        }
+    }
+
     fun abandonPairing() {
-        connectionManager.release("Pairing abandoned by user")
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        discoveryGeneration.incrementAndGet()
+        lastAttemptedCredentials = null
+        connectionManager.release("Pairing abandoned by user", clearCredentials = true)
         _form.update {
             it.copy(
                 discoveryResult = null,
+                rawConfirmedOnCamera = false,
+                passwordInput = "",
+                canRetryLastPairing = false,
+                isDiscovering = false,
                 pairingBanner = "Pairing released",
             )
         }
+    }
+
+    fun disconnectCamera() {
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        if (_form.value.useDebugSimulator && BuildConfig.ENABLE_DEBUG_SIMULATOR) {
+            toggleDebugSimulator(false)
+            return
+        }
+        abandonPairing()
     }
 
     fun discoverAndVerifyCamera(
         endpointOverride: String? = null,
         simulated: Boolean = _form.value.useDebugSimulator && BuildConfig.ENABLE_DEBUG_SIMULATOR,
     ) {
+        val attemptGen = discoveryGeneration.incrementAndGet()
+        val expectedConnGen = connectionManager.snapshot.value.generation
         viewModelScope.launch(Dispatchers.IO) {
             _form.update { it.copy(isDiscovering = true) }
             val hooks = object : BridgeNetworkHooks {
@@ -294,6 +494,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (t: Throwable) {
                 CameraDiscoveryResult(ok = false, error = t.message ?: "Discovery error")
             }
+
+            // Ignore late/stale callbacks from a cancelled or superseded connection attempt.
+            val currentConn = connectionManager.snapshot.value
+            val isStale = attemptGen != discoveryGeneration.get() ||
+                (!simulated && (currentConn.generation != expectedConnGen || currentConn.state != ConnectionState.BOUND))
+            if (isStale) {
+                diagnosticLog.info(TAG, "Ignored stale camera discovery result (attemptGen=$attemptGen)")
+                return@launch
+            }
+
             if (result.ok) {
                 diagnosticLog.info(
                     TAG,
@@ -306,10 +516,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 diagnosticLog.warn(TAG, "Camera verification failed: ${result.error}")
             }
-            _form.update {
-                it.copy(
+
+            val resolvedId = result.udn ?: result.endpoint
+            _form.update { current ->
+                val cameraChanged = resolvedId != null &&
+                    current.lastVerifiedCameraId != null &&
+                    current.lastVerifiedCameraId != resolvedId
+                current.copy(
                     isDiscovering = false,
                     discoveryResult = result,
+                    lastVerifiedCameraId = if (result.ok && resolvedId != null) resolvedId else current.lastVerifiedCameraId,
+                    rawConfirmedOnCamera = if (!result.ok || cameraChanged) false else current.rawConfirmedOnCamera,
                     pairingBanner = if (result.ok) {
                         "Verified ${result.modelName ?: result.applicationName ?: "Sony camera"} (${result.cameraStatus})"
                     } else {
@@ -324,6 +541,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Session commands (delegated to Foreground Service)
 
     fun startCaptureSession() {
+        // Revalidate single active session at owner (double-tap protection).
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) {
+            diagnosticLog.info(TAG, "Ignored duplicate Start while service is ${coordinator.serviceState.value}")
+            return
+        }
         val current = _form.value
         val count = current.targetFramesInput.trim().toIntOrNull()
         val interval = current.intervalSecondsInput.trim().toDoubleOrNull()
@@ -340,6 +562,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val simulated = current.useDebugSimulator && BuildConfig.ENABLE_DEBUG_SIMULATOR
         if (!simulated && !connectionManager.isBound()) {
             _form.update { it.copy(pairingBanner = "Pair and bind to camera Wi-Fi before starting capture") }
+            return
+        }
+        // Revalidate RAW confirmation gate before dispatching foreground service start.
+        if (current.requireRaw && !current.rawConfirmedOnCamera) {
+            _form.update { it.copy(pairingBanner = "Confirm RAW is configured on the camera before starting") }
             return
         }
 
@@ -361,6 +588,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopCaptureSession() {
         coordinator.stopSession(coordinator.activeSessionId(), "Stopped from UI")
+    }
+
+    fun resetFinishedPresentation() {
+        coordinator.resetFinishedPresentation()
     }
 
     fun triggerImmediateShot() {
@@ -394,6 +625,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onNotificationReconnectIntent(sessionId: String?) {
         if (sessionId == null || sessionId == coordinator.activeSessionId()) {
             authorizeReconnect()
+        }
+    }
+
+    // ---- Wi-Fi idle flow tracking
+
+    fun setUiInCaptureFlow(inFlow: Boolean) {
+        coordinator.setUiInCaptureFlow(inFlow)
+    }
+
+    /**
+     * Releases an idle Wi-Fi lease only when the Activity is actually finishing
+     * (never on rotation / configuration change and never while a session is active).
+     */
+    fun onActivityDestroyed(isChangingConfigurations: Boolean) {
+        if (!isChangingConfigurations) {
+            coordinator.releaseIdleLeaseIfPossible("Activity closed while idle")
         }
     }
 

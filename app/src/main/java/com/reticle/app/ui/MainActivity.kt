@@ -5,16 +5,25 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.material3.MaterialTheme
-import com.reticle.app.ReticleApplication
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reticle.app.notification.SessionNotificationController
 import com.reticle.app.service.CaptureForegroundService
+import com.reticle.app.ui.theme.LocalReticleColors
+import com.reticle.app.ui.theme.ReticleTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -38,18 +47,45 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val app = application as ReticleApplication
         handleIncomingIntent(intent)
 
         setContent {
-            MaterialTheme {
-                ReticlePrototypeScreen(
+            val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+            val form by viewModel.form.collectAsStateWithLifecycle()
+            val notifStatus by viewModel.notificationStatus.collectAsStateWithLifecycle()
+
+            ReticleTheme(preferences = preferences) {
+                val isDark = LocalReticleColors.current.isDark
+                SideEffect {
+                    val barStyle = if (isDark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                }
+
+                val permanentlyDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !notifStatus.notificationsPermitted &&
+                    form.notificationPermissionPrompted &&
+                    !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+
+                ReticleRoute(
                     viewModel = viewModel,
-                    nfcSupported = app.nfcPairingHandler.isNfcSupported(this),
-                    nfcEnabled = app.nfcPairingHandler.isNfcEnabled(this),
+                    notificationPermissionPermanentlyDenied = permanentlyDenied,
                     onRequestNotificationPermission = {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onOpenAppSettings = {
+                        val settingsIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", packageName, null),
+                        )
+                        startActivity(settingsIntent)
                     },
                 )
             }
@@ -64,20 +100,6 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshDiagnostics()
     }
 
-    override fun onResume() {
-        super.onResume()
-        val app = application as ReticleApplication
-        app.nfcPairingHandler.enableReaderMode(this) { decoded ->
-            viewModel.onNfcDecoded(decoded)
-        }
-    }
-
-    override fun onPause() {
-        val app = application as ReticleApplication
-        app.nfcPairingHandler.disableReaderMode(this)
-        super.onPause()
-    }
-
     override fun onStop() {
         if (serviceBound) {
             try {
@@ -89,6 +111,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        viewModel.onActivityDestroyed(isChangingConfigurations)
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
@@ -96,14 +123,9 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        val app = application as ReticleApplication
         if (intent.action == SessionNotificationController.ACTION_OPEN_RECONNECT_FLOW) {
             val sessionId = intent.getStringExtra(CaptureForegroundService.EXTRA_SESSION_ID)
             viewModel.onNotificationReconnectIntent(sessionId)
-            return
-        }
-        app.nfcPairingHandler.handleNfcIntent(intent)?.let { decoded ->
-            viewModel.onNfcDecoded(decoded)
         }
     }
 }

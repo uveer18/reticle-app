@@ -173,6 +173,8 @@ data class SessionSnapshot(
     val schedulerState: String = "INACTIVE",
     val recoveryState: String = "INACTIVE",
     val mode: CaptureMode = CaptureMode.INTERVAL,
+    val intervalSeconds: Double? = null,
+    val nextSlotDeadlineElapsedMs: Long? = null,
     val targetFrames: Int = 0,
     val finalizedFrames: Int = 0,
     val acknowledged: Int = 0,
@@ -203,6 +205,64 @@ data class SessionSnapshot(
 
     val isAwaitingUser: Boolean
         get() = sessionState == "SUSPENDED" || recoveryState == "AWAITING_USER" || intervention != null
+}
+
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
+enum class AccentMode {
+    DEFAULT,
+    MATERIAL_YOU,
+    CUSTOM,
+}
+
+data class AppearancePreferences(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentMode: AccentMode = AccentMode.DEFAULT,
+    val customAccentArgb: Int = DEFAULT_ACCENT_ARGB,
+    val motionEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+) {
+    companion object {
+        const val DEFAULT_ACCENT_ARGB: Int = 0xFFED2024.toInt()
+    }
+}
+
+/**
+ * Read-only UI projection for an interrupted Phase 3B journal session.
+ *
+ * Phase 3B durable journal is not yet integrated in this checkout; this projection
+ * carries no persistence logic and is populated only by fixtures or a future 3B owner.
+ */
+data class InterruptedSessionProjection(
+    val sessionId: String,
+    val expectedUdn: String?,
+    val cameraLabel: String = "α7 II",
+    val targetFrames: Int,
+    val acknowledged: Int,
+    val failed: Int,
+    val ambiguous: Int,
+    val mode: CaptureMode = CaptureMode.INTERVAL,
+    val intervalSeconds: Double? = 5.0,
+) {
+    val finalized: Int
+        get() = (acknowledged + failed + ambiguous).coerceAtMost(targetFrames)
+
+    val remaining: Int
+        get() = (targetFrames - finalized).coerceAtLeast(0)
+}
+
+data class ResumeChecksProjection(
+    val sameCameraVerified: Boolean,
+    val cameraReady: Boolean,
+    val rawConfirmed: Boolean,
+    val cameraMenuLabel: String = "α7 II",
+) {
+    val canContinue: Boolean
+        get() = sameCameraVerified && cameraReady && rawConfirmed
 }
 
 data class NotificationDeliveryStatus(

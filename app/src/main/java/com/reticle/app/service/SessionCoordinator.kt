@@ -63,6 +63,8 @@ class SessionCoordinator(
     private var ownsNetworkLease: Boolean = false
     private var startedSimulatorForSession: Boolean = false
     private var hostCallbacks: ServiceHostCallbacks? = null
+    @Volatile
+    private var uiInCaptureFlow: Boolean = true
 
     init {
         connectionManager.setEventListener(this)
@@ -74,7 +76,39 @@ class SessionCoordinator(
         }
     }
 
+    fun setUiInCaptureFlow(inFlow: Boolean) {
+        uiInCaptureFlow = inFlow
+    }
+
     fun activeSessionId(): String? = synchronized(lock) { activeSessionId }
+
+    /**
+     * Clears only the finished UI presentation when no session is active.
+     * Preserves configuration and never deletes any journal or starts a shutter.
+     */
+    fun resetFinishedPresentation(): Boolean {
+        synchronized(lock) {
+            if (_serviceState.value != ForegroundServiceState.STOPPED) return false
+            if (!_sessionSnapshot.value.isTerminal && _sessionSnapshot.value.sessionId.isNotEmpty()) return false
+            _sessionSnapshot.value = SessionSnapshot()
+            diagnosticLog.info(TAG, "Reset finished session presentation back to ready")
+            return true
+        }
+    }
+
+    /**
+     * Releases an idle camera Wi-Fi lease when leaving the pairing/session flow.
+     * Never releases while a session is STARTING, ACTIVE, or STOPPING.
+     */
+    fun releaseIdleLeaseIfPossible(reason: String) {
+        synchronized(lock) {
+            if (_serviceState.value != ForegroundServiceState.STOPPED) return
+        }
+        val state = connectionManager.snapshot.value.state
+        if (state != ConnectionState.DISCONNECTED) {
+            connectionManager.release(reason)
+        }
+    }
 
     /**
      * Start a new capture session if and only if the service is [ForegroundServiceState.STOPPED].
@@ -369,9 +403,14 @@ class SessionCoordinator(
             pythonBridge.stopDebugSimulator()
         }
         if (releaseLease && connectionManager.snapshot.value.owner == LeaseOwner.SERVICE) {
-            // Preserve healthy BOUND Wi-Fi lease for user-initiated follow-up sessions;
-            // automatically release if network was LOST (e.g. recovery terminated).
-            connectionManager.returnLeaseToPairingOrRelease("session $sessionId ended: $reason")
+            if (uiInCaptureFlow) {
+                // Preserve healthy BOUND Wi-Fi lease for user-initiated follow-up sessions on-route;
+                // automatically release if network was LOST (e.g. recovery terminated).
+                connectionManager.returnLeaseToPairingOrRelease("session $sessionId ended: $reason")
+            } else {
+                // Stopped off-route: release through current ConnectionManager.
+                connectionManager.release("session $sessionId ended off-route: $reason")
+            }
         }
         host?.onReleaseWakeLock(sessionId)
 

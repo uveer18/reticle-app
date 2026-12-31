@@ -1,5 +1,6 @@
 package com.reticle.app.bridge
 
+import android.os.SystemClock
 import com.reticle.app.model.CameraDiscoveryResult
 import com.reticle.app.model.CameraIdentitySnapshot
 import com.reticle.app.model.CaptureMode
@@ -29,7 +30,10 @@ object SnapshotParser {
         }.toString()
     }
 
-    fun parseSessionSnapshot(jsonText: String): SessionSnapshot {
+    fun parseSessionSnapshot(
+        jsonText: String,
+        nowElapsedMs: Long = safeElapsedRealtimeMs(),
+    ): SessionSnapshot {
         val obj = JSONObject(jsonText)
         val identObj = obj.optJSONObject("cameraIdentity")
         val rawObj = obj.optJSONObject("rawValidation")
@@ -103,6 +107,22 @@ object SnapshotParser {
             obj.optDouble("estimatedRemainingSeconds")
         }
 
+        val intervalSeconds = if (!obj.has("intervalSeconds") || obj.isNull("intervalSeconds")) {
+            null
+        } else {
+            obj.optDouble("intervalSeconds")
+        }
+
+        val nextSlotRemainingSec = if (!obj.has("nextSlotRemainingSeconds") || obj.isNull("nextSlotRemainingSeconds")) {
+            null
+        } else {
+            obj.optDouble("nextSlotRemainingSeconds")
+        }
+
+        val nextSlotDeadlineElapsedMs = nextSlotRemainingSec?.let { remSec ->
+            if (remSec.isFinite()) nowElapsedMs + (remSec.coerceAtLeast(0.0) * 1000.0).toLong() else null
+        }
+
         return SessionSnapshot(
             sessionId = obj.optString("sessionId", ""),
             sessionState = obj.optString("sessionState", "INITIALIZING"),
@@ -110,6 +130,8 @@ object SnapshotParser {
             schedulerState = obj.optString("schedulerState", "INACTIVE"),
             recoveryState = obj.optString("recoveryState", "INACTIVE"),
             mode = mode,
+            intervalSeconds = intervalSeconds,
+            nextSlotDeadlineElapsedMs = nextSlotDeadlineElapsedMs,
             targetFrames = obj.optInt("targetFrames", 0),
             finalizedFrames = obj.optInt("finalizedFrames", 0),
             acknowledged = obj.optInt("acknowledged", 0),
@@ -161,6 +183,14 @@ object SnapshotParser {
             isSimulated = obj.optBoolean("isSimulated", false),
             error = obj.optNullableString("error"),
         )
+    }
+
+    private fun safeElapsedRealtimeMs(): Long {
+        return try {
+            SystemClock.elapsedRealtime()
+        } catch (_: Throwable) {
+            System.nanoTime() / 1_000_000L
+        }
     }
 
     private fun JSONObject.optNullableString(key: String): String? {

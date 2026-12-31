@@ -717,6 +717,14 @@ class AndroidSessionController:
             "schedulerState": sess.scheduler.state.value,
             "recoveryState": sess.recovery.state.value,
             "mode": self._mode.value,
+            "intervalSeconds": self._interval_s,
+            "nextSlotRemainingSeconds": (
+                round(sess.scheduler.seconds_until_due(), 3)
+                if sess.state is SessionState.RUNNING
+                and self._mode is SchedulerMode.INTERVAL
+                and sess.scheduler.seconds_until_due() is not None
+                else None
+            ),
             "targetFrames": self._target_frames,
             "finalizedFrames": finalized,
             "acknowledged": sess._acknowledged,

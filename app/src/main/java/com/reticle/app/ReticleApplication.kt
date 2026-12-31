@@ -6,9 +6,11 @@ import com.reticle.app.bridge.PythonEngineBridge
 import com.reticle.app.diagnostics.DiagnosticLog
 import com.reticle.app.network.AndroidPlatformNetworkAdapter
 import com.reticle.app.network.CameraConnectionManager
+import com.reticle.app.network.PlatformNetworkAdapter
 import com.reticle.app.notification.SessionNotificationController
 import com.reticle.app.pairing.NfcPairingHandler
 import com.reticle.app.pairing.QrScannerCoordinator
+import com.reticle.app.preferences.ReticlePreferencesRepository
 import com.reticle.app.service.SessionCoordinator
 
 /**
@@ -17,7 +19,7 @@ import com.reticle.app.service.SessionCoordinator
  * Activity recreation never creates a second connection manager, Python bridge,
  * or foreground-service coordinator.
  */
-class ReticleApplication : Application() {
+open class ReticleApplication : Application() {
 
     lateinit var diagnosticLog: DiagnosticLog
         private set
@@ -33,18 +35,27 @@ class ReticleApplication : Application() {
         private set
     lateinit var nfcPairingHandler: NfcPairingHandler
         private set
+    lateinit var preferencesRepository: ReticlePreferencesRepository
+        private set
+
+    protected open fun createPlatformNetworkAdapter(): PlatformNetworkAdapter =
+        AndroidPlatformNetworkAdapter(this)
+
+    protected open fun createPythonBridge(): PythonEngineBridge =
+        ChaquopyEngineBridge(
+            appContext = this,
+            diagnosticLog = diagnosticLog,
+        )
 
     override fun onCreate() {
         super.onCreate()
         diagnosticLog = DiagnosticLog.create(this)
+        preferencesRepository = ReticlePreferencesRepository.create(this)
         connectionManager = CameraConnectionManager(
-            adapter = AndroidPlatformNetworkAdapter(this),
+            adapter = createPlatformNetworkAdapter(),
             diagnosticLog = diagnosticLog,
         )
-        pythonBridge = ChaquopyEngineBridge(
-            appContext = this,
-            diagnosticLog = diagnosticLog,
-        )
+        pythonBridge = createPythonBridge()
         notificationController = SessionNotificationController(
             appContext = this,
             diagnosticLog = diagnosticLog,

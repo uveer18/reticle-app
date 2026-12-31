@@ -575,6 +575,45 @@ class AndroidBridgeIntegrationTests(unittest.TestCase):
             tracemalloc.stop()
             sim.stop()
 
+    def test_snapshot_exposes_interval_and_next_slot_without_extra_sony_calls(self) -> None:
+        server = ControllableSonyServer()
+        endpoint = server.start()
+        try:
+            snapshots: list[dict[str, Any]] = []
+            cfg = json.dumps({
+                "mode": "INTERVAL",
+                "targetFrames": 2,
+                "intervalSeconds": 1.2,
+                "rawConfirmedOnCamera": True,
+                "endpointOverride": endpoint,
+                "isSimulated": True,
+            })
+            ctrl = AndroidSessionController(
+                session_id="S-deadline-check",
+                config_json=cfg,
+                snapshot_callback=lambda s: snapshots.append(json.loads(s)),
+                initial_network_bound=True,
+            )
+            final = json.loads(ctrl.run_blocking())
+            self.assertEqual(final["sessionState"], "COMPLETED")
+            self.assertEqual(final["acknowledged"], 2)
+            # Every running snapshot carries authoritative intervalSeconds, and waiting snapshots
+            # carry a bounded non-negative nextSlotRemainingSeconds for smooth UI hand interpolation.
+            interval_snaps = [s for s in snapshots if s.get("intervalSeconds") is not None]
+            self.assertTrue(interval_snaps, "Expected intervalSeconds in session snapshots")
+            self.assertAlmostEqual(interval_snaps[0]["intervalSeconds"], 1.2, places=2)
+            waiting_snaps = [
+                s for s in snapshots
+                if s.get("nextSlotRemainingSeconds") is not None and s["nextSlotRemainingSeconds"] > 0.0
+            ]
+            self.assertTrue(waiting_snaps, "Expected nextSlotRemainingSeconds during interval wait")
+            self.assertLessEqual(waiting_snaps[0]["nextSlotRemainingSeconds"], 1.25)
+            # Zero polling between scheduled slots: 2 frames should stay well within bounded API calls.
+            self.assertEqual(server.act_calls, 2)
+            self.assertLessEqual(final["summary"]["total_api_requests"], 6)
+        finally:
+            server.stop()
+
 
 def _capture_intervention(
     raw: str,
