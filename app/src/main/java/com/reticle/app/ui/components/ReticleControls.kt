@@ -45,12 +45,13 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.reticle.app.ui.screens.PrimaryActionKind
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
@@ -80,6 +82,7 @@ fun ReticleAnimatedCheck(
     modifier: Modifier = Modifier,
     size: Dp = 24.dp,
     enabled: Boolean = true,
+    square: Boolean = false,
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
@@ -95,19 +98,18 @@ fun ReticleAnimatedCheck(
         val center = Offset(this.size.width / 2f, this.size.height / 2f)
         val strokeWidth = (this.size.minDimension * 0.08f).coerceAtLeast(1.5f)
 
-        if (checkProgress <= 0.01f) {
-            drawCircle(
-                color = colors.mutedInk.copy(alpha = colors.mutedInk.alpha * fillAlpha),
-                radius = radius,
-                center = center,
-                style = Stroke(width = strokeWidth),
-            )
+        if (square) {
+            val inset = strokeWidth / 2
+            drawRoundRect(if (checked) colors.ink.copy(fillAlpha) else colors.secondaryInk,
+                Offset(inset, inset), Size(this.size.width - strokeWidth, this.size.height - strokeWidth),
+                CornerRadius(6.dp.toPx()), style = if (checked) androidx.compose.ui.graphics.drawscope.Fill else Stroke(strokeWidth))
+        } else if (checkProgress <= 0.01f) {
+            drawCircle(colors.mutedInk.copy(alpha = colors.mutedInk.alpha * fillAlpha),
+                radius, center, style = Stroke(width = strokeWidth))
         } else {
-            drawCircle(
-                color = colors.accent.copy(alpha = fillAlpha),
-                radius = radius,
-                center = center,
-            )
+            drawCircle(colors.accent.copy(alpha = fillAlpha), radius, center)
+        }
+        if (checkProgress > 0.01f) {
             val w = this.size.width
             val h = this.size.height
             val fullPath = Path().apply {
@@ -120,7 +122,7 @@ fun ReticleAnimatedCheck(
             measure.getSegment(0f, measure.length * checkProgress, segment, true)
             drawPath(
                 path = segment,
-                color = colors.onAccent.copy(alpha = fillAlpha),
+                color = (if (square) colors.background else colors.onAccent).copy(alpha = fillAlpha),
                 style = Stroke(
                     width = (this.size.minDimension * 0.095f).coerceAtLeast(1.8f),
                     cap = StrokeCap.Round,
@@ -254,55 +256,82 @@ fun ReticlePrimaryPillButton(
 }
 
 /**
- * Circular bottom primary capture action (`86 dp` diameter):
- * Connect / Start / Stop / Wait / Reset. Flat fill, press scale 0.97.
+ * Circular bottom primary capture action (up to 124 dp):
+ * Connect / Start / Stop / Wait / Reset. Flat fill, press scale 0.96.
  */
 @Composable
 fun ReticleActionCircleButton(
     label: String,
+    kind: PrimaryActionKind,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    diameter: Dp = 86.dp,
+    diameter: Dp = 124.dp,
     enabled: Boolean = true,
 ) {
     val colors = LocalReticleColors.current
-    val motionEnabled = LocalMotionEnabled.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.97f else 1f,
-        animationSpec = tween(durationMillis = if (motionEnabled) 100 else 0),
-        label = "circle action scale",
-    )
-
-    Box(
-        modifier = modifier
-            .size(diameter)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+    val motion = LocalMotionEnabled.current
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val factor by animateFloatAsState(if (pressed) .96f else 1f, tween(if (motion) 220 else 0, easing = CssEase),
+        label = "Capture button")
+    val (fill, ink) = when (kind) {
+        PrimaryActionKind.STOP, PrimaryActionKind.WAIT -> colors.ink to colors.background
+        PrimaryActionKind.RESET -> colors.dialRing to colors.ink
+        else -> colors.accent to colors.onAccent
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Column(Modifier.size(diameter).graphicsLayer {
+            scaleX = factor
+            scaleY = factor
+            alpha = if (enabled) 1f else .3f
+        }.clip(CircleShape).background(fill)
+            .clickable(enabled = enabled, role = Role.Button, interactionSource = source,
+                indication = null, onClick = onClick),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+            Canvas(Modifier.size(25.dp)) {
+                scale(size.width / 24, size.height / 24, Offset.Zero) {
+                    when (kind) {
+                        PrimaryActionKind.STOP, PrimaryActionKind.WAIT ->
+                            drawRoundRect(ink, Offset(3f, 3f), Size(18f, 18f), CornerRadius(4f))
+                        PrimaryActionKind.RESET -> {
+                            drawArc(ink, 193f, 304f, false, Offset(3f, 3f), Size(18f, 18f),
+                                style = Stroke(1.7f, cap = StrokeCap.Round))
+                            drawPath(Path().apply {
+                                moveTo(3f, 4f)
+                                lineTo(3f, 10f)
+                                lineTo(9f, 10f)
+                            }, ink, style = Stroke(1.7f, cap = StrokeCap.Round))
+                        }
+                        PrimaryActionKind.CONNECT -> {
+                            drawPath(Path().apply {
+                                moveTo(3f, 7f)
+                                lineTo(7f, 7f)
+                                lineTo(9f, 4f)
+                                lineTo(15f, 4f)
+                                lineTo(17f, 7f)
+                                lineTo(21f, 7f)
+                                lineTo(21f, 20f)
+                                lineTo(3f, 20f)
+                                close()
+                            }, ink, style = Stroke(1.7f, join = StrokeJoin.Round))
+                            drawCircle(ink, 4f, Offset(12f, 13f), style = Stroke(1.7f))
+                        }
+                        PrimaryActionKind.START -> drawPath(Path().apply {
+                            moveTo(7f, 4.5f)
+                            quadraticTo(7f, 3f, 8.5f, 4f)
+                            lineTo(20f, 11f)
+                            quadraticTo(21.5f, 12f, 20f, 13f)
+                            lineTo(8.5f, 20f)
+                            quadraticTo(7f, 21f, 7f, 19.5f)
+                            close()
+                        }, ink)
+                    }
+                }
             }
-            .clip(CircleShape)
-            .background(
-                color = if (enabled) colors.accent else colors.accent.copy(alpha = 0.48f),
-            )
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = colors.onAccent,
-            fontFamily = ReticleFontFamily,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
+            Text(label, color = ink, fontFamily = ReticleFontFamily, fontSize = 15.sp, lineHeight = 18.sp,
+                fontWeight = FontWeight(550), maxLines = 1, letterSpacing = (-.3).sp)
+        }
     }
 }
 

@@ -222,7 +222,9 @@ fun ReticleNavHost(
 
     // Local transient surfaces on Session (never persisted across process death)
     var cameraMenuOpen by remember { mutableStateOf(false) }
-    var detailsExpanded by remember { mutableStateOf(false) }
+    val terminal = state.serviceState == ForegroundServiceState.STOPPED &&
+        state.sessionSnapshot.isTerminal && state.sessionSnapshot.sessionId.isNotEmpty()
+    var detailsExpanded by remember(terminal) { mutableStateOf(terminal) }
 
     val currentDestination = backStack.last()
 
@@ -350,6 +352,7 @@ fun ReticleNavHost(
         isNetworkInterrupted = isNetworkInterrupted,
         isCameraReady = isCameraReady,
         cameraChipLabel = cameraChipLabel,
+        modelName = state.form.discoveryResult?.modelName.orEmpty(),
         wifiSsid = if (simConnected) "Loopback Sim" else state.connectionSnapshot.ssid.orEmpty(),
         cameraReadinessLabel = cameraReadinessLabel,
         rawConfirmed = state.form.rawConfirmedOnCamera,

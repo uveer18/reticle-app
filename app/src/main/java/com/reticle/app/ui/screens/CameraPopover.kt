@@ -1,20 +1,16 @@
 package com.reticle.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,272 +18,143 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reticle.app.ui.components.ReticleAnimatedCheck
+import com.reticle.app.ui.components.controlFocus
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
-import com.reticle.app.ui.theme.ReticleFontFamily
 
-/**
- * Anchored glass popover (`09 · Camera menu`, `10 · RAW confirmed`):
- * - Expands below the `α7 II ⌄` header chip over 240 ms without covering `reticle`
- * - Shows actual Wi-Fi SSID and readiness
- * - Entire `RAW confirmed` row toggles the custom animated checkbox (`Role.Checkbox`)
- * - Locks RAW and Disconnect while a capture session is active
- * - Collapses on outside tap or Back
- */
+/** One header chip travels into the panel and remains its heading during reversal. */
 @Composable
 fun CameraPopoverOverlay(
-    visible: Boolean,
-    cameraChipLabel: String,
-    showStatusDot: Boolean,
-    wifiDisplayName: String,
-    cameraReadinessLabel: String,
-    rawConfirmed: Boolean,
-    controlsLocked: Boolean,
-    onToggleRawConfirmed: (Boolean) -> Unit,
-    onDisconnect: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
+    state: SessionScreenUiState,
+    backdrop: GraphicsLayer,
+    pair: () -> Unit,
+    toggle: () -> Unit,
+    dismiss: () -> Unit,
+    confirm: (Boolean) -> Unit,
+    disconnect: () -> Unit,
 ) {
     val colors = LocalReticleColors.current
-    val motionEnabled = LocalMotionEnabled.current
-    val animDuration = if (motionEnabled) 240 else 0
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(animDuration)),
-        exit = fadeOut(tween(if (motionEnabled) 180 else 0)),
-        modifier = modifier.fillMaxSize(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.glassScrim)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 66.dp, end = 22.dp)
-                    .width(256.dp),
-            ) {
-                AnimatedVisibility(
-                    visible = visible,
-                    enter = fadeIn(tween(animDuration)) +
-                        scaleIn(
-                            initialScale = 0.92f,
-                            transformOrigin = TransformOrigin(0.75f, 0f),
-                            animationSpec = tween(animDuration, easing = FastOutSlowInEasing),
-                        ) +
-                        expandVertically(
-                            expandFrom = Alignment.Top,
-                            animationSpec = tween(animDuration, easing = FastOutSlowInEasing),
-                        ),
-                    exit = fadeOut(tween(if (motionEnabled) 180 else 0)) +
-                        scaleOut(
-                            targetScale = 0.92f,
-                            transformOrigin = TransformOrigin(0.75f, 0f),
-                            animationSpec = tween(if (motionEnabled) 180 else 0),
-                        ) +
-                        shrinkVertically(
-                            shrinkTowards = Alignment.Top,
-                            animationSpec = tween(if (motionEnabled) 180 else 0),
-                        ),
-                ) {
-                    val shape = RoundedCornerShape(24.dp)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .shadow(
-                                elevation = if (colors.isDark) 14.dp else 18.dp,
-                                shape = shape,
-                                ambientColor = colors.ink.copy(alpha = 0.14f),
-                                spotColor = colors.ink.copy(alpha = 0.12f),
-                            )
-                            .clip(shape)
-                            .background(colors.glassFill)
-                            .border(1.dp, colors.glassBorder, shape)
-                            // Consume taps inside the card so outside-tap scrim doesn't dismiss prematurely.
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            )
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                    ) {
-                        // Shared model heading row (clears original header chip, rotates chevron, collapses on tap)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(role = Role.Button, onClick = onDismiss),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                if (showStatusDot) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(colors.accent),
-                                    )
-                                }
-                                Text(
-                                    text = cameraChipLabel,
-                                    color = colors.ink,
-                                    fontFamily = ReticleFontFamily,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
+    val open = state.isConnected && state.cameraMenuOpen
+    val progress by animateFloatAsState(if (open) 1f else 0f,
+        tween(if (LocalMotionEnabled.current) 420 else 0, easing = CubicBezierEasing(.2f, .8f, .2f, 1f)),
+        label = "Camera panel")
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = minOf(264.dp, maxWidth * .72f)
+        val right = 59.dp
+        val top = 56.dp
+        if (open || progress > 0f) {
+            Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null,
+                onClickLabel = "Close camera menu", onClick = dismiss))
+            val shape = RoundedCornerShape(21.dp)
+            val heightLimit = maxHeight - top
+            val left = maxWidth - right - width
+            Box(Modifier.align(Alignment.TopEnd).offset(x = -right, y = top).width(width)
+                .heightIn(max = heightLimit).graphicsLayer {
+                    transformOrigin = TransformOrigin(1f, 0f)
+                    scaleX = .34f + .66f * progress
+                    scaleY = .18f + .82f * progress
+                    translationY = -45.dp.toPx() * (1 - progress)
+                    alpha = progress
+                }.shadow(16.dp, shape).clip(shape).background(colors.background)
+                .border(1.dp, colors.ink.copy(.15f), shape)) {
+                // Reuse the current Compose layer, blurring only the card-sized crop.
+                if (open) Box(Modifier.matchParentSize().blur(23.dp).drawBehind {
+                    if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                        translate(-left.toPx(), -top.toPx()) { drawLayer(backdrop) }
+                    } else {
+                        // RenderEffect is absent on software canvases. Keep the heading readable.
+                        drawRect(colors.background)
+                    }
+                })
+                Column(Modifier.background(colors.background.copy(.91f)).padding(horizontal = 17.dp)) {
+                    Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.CenterEnd) {
+                        Box(Modifier.size(48.dp).clickable(onClick = dismiss)
+                            .semantics { contentDescription = "Close camera menu" }, contentAlignment = Alignment.Center) {
+                            Text("×", color = colors.ink, fontSize = 22.sp)
+                        }
+                    }
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 17.dp)) {
+                        listOf("Model" to (state.modelName.ifBlank { state.cameraChipLabel }),
+                            "Camera Wi-Fi" to compactSsid(state.wifiSsid),
+                            "Camera status" to state.cameraReadinessLabel).forEach { (key, value) ->
+                            Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 37.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(key, color = colors.ink, fontSize = 13.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(value, modifier = Modifier.weight(1f), color = colors.secondaryInk, fontSize = 13.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(
-                                text = "⌃",
-                                color = colors.ink,
-                                fontSize = 15.sp,
-                            )
                         }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Wi-Fi row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 40.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Wi-Fi",
-                                color = colors.ink,
-                                fontFamily = ReticleFontFamily,
-                                fontSize = 15.sp,
-                            )
-                            Text(
-                                text = compactSsid(wifiDisplayName),
-                                color = colors.secondaryInk,
-                                fontFamily = ReticleFontFamily,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                            .toggleable(state.rawConfirmed, enabled = open && !state.isSessionActive,
+                                role = Role.Checkbox, onValueChange = confirm)
+                            .semantics { contentDescription = "RAW confirmed" },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("RAW confirmed", Modifier.weight(1f), fontSize = 14.sp, color = colors.ink)
+                            ReticleAnimatedCheck(checked = state.rawConfirmed, size = 22.dp, square = true, enabled = !state.isSessionActive)
                         }
-
-                        // Camera readiness row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 40.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Camera",
-                                color = colors.ink,
-                                fontFamily = ReticleFontFamily,
-                                fontSize = 15.sp,
-                            )
-                            Text(
-                                text = cameraReadinessLabel,
-                                color = colors.secondaryInk,
-                                fontFamily = ReticleFontFamily,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                            )
-                        }
-
-                        // RAW confirmed toggle row (entire row interactive, >= 48 dp, Checkbox semantics)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(
-                                    enabled = !controlsLocked,
-                                    role = Role.Checkbox,
-                                    onClick = { onToggleRawConfirmed(!rawConfirmed) },
-                                )
-                                .semantics {
-                                    contentDescription = "RAW confirmed"
-                                    toggleableState = if (rawConfirmed) ToggleableState.On else ToggleableState.Off
-                                },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "RAW confirmed",
-                                color = if (controlsLocked) colors.secondaryInk else colors.ink,
-                                fontFamily = ReticleFontFamily,
-                                fontSize = 15.sp,
-                            )
-                            ReticleAnimatedCheck(
-                                checked = rawConfirmed,
-                                enabled = !controlsLocked,
-                                size = 24.dp,
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Disconnect row (locked during active capture)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(
-                                    enabled = !controlsLocked,
-                                    role = Role.Button,
-                                    onClick = onDisconnect,
-                                ),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                text = "Disconnect",
-                                color = if (controlsLocked) {
-                                    colors.accent.copy(alpha = 0.35f)
-                                } else {
-                                    colors.accent
-                                },
-                                fontFamily = ReticleFontFamily,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Normal,
-                            )
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(13.dp))
+                            .background(colors.dialRing).clickable(enabled = open && !state.isSessionActive, onClick = disconnect),
+                            contentAlignment = Alignment.Center) {
+                            Text("Disconnect", color = if (state.isSessionActive) colors.secondaryInk else colors.ink,
+                                fontWeight = FontWeight.Medium, fontSize = 14.sp)
                         }
                     }
                 }
+            }
+        }
+        Row(Modifier.align(Alignment.TopEnd).offset(x = -right - (width - 99.dp) * progress,
+            y = 13.5.dp + 50.5.dp * progress).width(82.dp).height(48.dp).controlFocus()
+            .clickable(role = Role.Button, onClick = if (!state.isConnected) pair else if (open) dismiss else toggle)
+            .semantics { contentDescription = if (state.isConnected) "Camera menu ${state.cameraChipLabel}" else "Offline, tap to connect camera" },
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            val online = state.isConnected && !state.isNetworkInterrupted && !state.session.isRecovering
+            Box(Modifier.size(7.dp).background(colors.accent.copy(if (online) 1f else .25f),
+                androidx.compose.foundation.shape.CircleShape))
+            Text(if (state.isConnected) state.cameraChipLabel else "Offline", Modifier.weight(1f, fill = false),
+                color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Canvas(Modifier.size(9.dp).graphicsLayer { rotationZ = progress * 180f }) {
+                val mid = Offset(center.x, size.height * .75f)
+                drawLine(colors.ink, Offset(1.dp.toPx(), center.y), mid, 1.dp.toPx(), StrokeCap.Round)
+                drawLine(colors.ink, mid, Offset(size.width - 1.dp.toPx(), center.y), 1.dp.toPx(), StrokeCap.Round)
             }
         }
     }

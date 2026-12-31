@@ -1,9 +1,10 @@
 package com.reticle.app.ui.screens
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,14 +32,9 @@ import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/**
- * `01 · Opening`:
- * Cold launch only. Holds centered mark + two lines for ~700 ms, dissolves and
- * blurs copy out over 180 ms, then interpolates the exact same mark & wordmark
- * into the header bounds over 360 ms (no duplicate logo). Reduced motion skips
- * directly home.
- */
+/** Cold launch only. The mark lands at the same origin as the session header. */
 @Composable
 fun OpeningOverlay(
     onFinished: () -> Unit,
@@ -47,6 +45,7 @@ fun OpeningOverlay(
     val motionEnabled = LocalMotionEnabled.current
     val density = LocalDensity.current
 
+    val reveal = remember { Animatable(if (staticPreview) 1f else 0f) }
     val copyAlpha = remember { Animatable(1f) }
     val morphProgress = remember { Animatable(0f) }
     val backdropAlpha = remember { Animatable(1f) }
@@ -57,37 +56,41 @@ fun OpeningOverlay(
             onFinished()
             return@LaunchedEffect
         }
-        delay(700L)
+        reveal.animateTo(1f, tween(550))
+        delay(1370L)
         copyAlpha.animateTo(0f, tween(durationMillis = 180))
-        morphProgress.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
-        backdropAlpha.animateTo(0f, tween(durationMillis = 120))
+        launch { backdropAlpha.animateTo(0f, tween(180)) }
+        morphProgress.animateTo(1f, tween(620, easing = CubicBezierEasing(.55f, .06f, .17f, 1f)))
         onFinished()
     }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture { awaitPointerEvent().changes.forEach { it.consume() } }
+            }
             .background(colors.background.copy(alpha = backdropAlpha.value))
             .statusBarsPadding(),
     ) {
         val totalW = with(density) { maxWidth.toPx() }
         val totalH = with(density) { maxHeight.toPx() }
 
-        // Target header top-left anchor (~24 dp gutter, ~18 dp top offset inside statusBarsPadding)
-        val targetX = with(density) { 24.dp.toPx() }
-        val targetY = with(density) { 16.dp.toPx() }
+        val targetX = with(density) { 20.dp.toPx() }
+        val targetY = with(density) { 19.5.dp.toPx() }
 
         // Starting centered anchor
-        val startX = totalW * 0.5f - with(density) { 82.dp.toPx() }
+        val startX = totalW * 0.5f - with(density) { 96.dp.toPx() }
         val startY = totalH * 0.44f - with(density) { 20.dp.toPx() }
 
         val p = morphProgress.value
         val curX = startX + (targetX - startX) * p
         val curY = startY + (targetY - startY) * p
-        val curScale = 1.32f + (1.0f - 1.32f) * p
+        val curScale = 1f + (.4f + .25f * reveal.value) * (1f - p)
 
         Box(
             modifier = Modifier.graphicsLayer {
+                alpha = reveal.value
                 translationX = curX
                 translationY = curY
                 scaleX = curScale
@@ -96,8 +99,8 @@ fun OpeningOverlay(
             },
         ) {
             ReticleLogoLockup(
-                markSize = 28.dp,
-                wordmarkSize = 23.sp,
+                markSize = 36.dp,
+                wordmarkSize = 26.sp,
                 spacing = 8.dp,
             )
         }
@@ -108,15 +111,16 @@ fun OpeningOverlay(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(top = 74.dp, start = 32.dp, end = 32.dp)
-                    .graphicsLayer { alpha = copyAlpha.value }
+                    .graphicsLayer { alpha = reveal.value * copyAlpha.value }
                     .then(if (blurDp > 0.1.dp) Modifier.blur(blurDp) else Modifier),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "An intervalometer for Sony α7 II.",
-                    color = colors.secondaryInk,
+                    text = "A wireless intervalometer.",
+                    fontWeight = FontWeight(550),
+                    color = colors.ink,
                     fontFamily = ReticleFontFamily,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     lineHeight = 22.sp,
                     textAlign = TextAlign.Center,
                 )
@@ -125,7 +129,7 @@ fun OpeningOverlay(
                     text = "Set the rhythm. Capture the sequence.",
                     color = colors.secondaryInk,
                     fontFamily = ReticleFontFamily,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     lineHeight = 22.sp,
                     textAlign = TextAlign.Center,
                 )

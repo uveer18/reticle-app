@@ -4,33 +4,46 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
@@ -44,26 +57,34 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reticle.app.ui.theme.LocalHapticsEnabled
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sign
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Pure, testable mechanics engine for [MechanicalWheel]:
@@ -132,15 +153,24 @@ class WheelPhysics(
 /**
  * Value definitions for Reticle's two mechanical wheels.
  * - Frames: 1..9999 integer step 1
- * - Interval: 0.5s..3600.0s in 0.1s (100 ms) increments (natively supported by Python CaptureScheduler float interval_s > 0)
+ * - Interval: 0.1s..3600.0s in 0.1s (100 ms) increments (natively supported by Python CaptureScheduler float interval_s > 0)
  */
 object WheelSpecs {
     const val MIN_FRAMES = 1
     const val MAX_FRAMES = 9999
 
     // Interval stored in tenths of a second (5 = 0.5s, 50 = 5.0s, 36000 = 3600.0s)
-    const val MIN_INTERVAL_TENTHS = 5
+    const val MIN_INTERVAL_TENTHS = 1
     const val MAX_INTERVAL_TENTHS = 36000
+
+    fun parseIntervalTenths(raw: String): Int? {
+        val parts = raw.trim().replace(',', '.').split('.')
+        if (parts.size > 2 || parts.any { part -> part.any { !it.isDigit() } }) return null
+        val whole = parts.first().ifEmpty { "0" }.toIntOrNull()?.takeIf { it <= 3600 } ?: return null
+        val fraction = parts.getOrNull(1).orEmpty().trimEnd('0')
+        if (fraction.length > 1) return null
+        return (whole * 10 + (fraction.toIntOrNull() ?: 0)).takeIf { it in MIN_INTERVAL_TENTHS..MAX_INTERVAL_TENTHS }
+    }
 
     fun formatFrames(frames: Int): String = frames.toString()
 
@@ -166,7 +196,7 @@ object WheelSpecs {
  * - Upward swipe increases, downward swipe decreases (`32 dp` per step)
  * - Accumulates sub-step drags, bounded velocity coasting + spring settle, cancellable mid-fling
  * - Single soft haptic tick per changed detent when haptics enabled (never at blocked bounds)
- * - Adjustable TalkBack actions, keyboard Up/Down stepping, and double-tap / action exact entry
+ * - Adjustable TalkBack actions, keyboard Up/Down stepping, and long-press / action exact entry
  */
 @Composable
 fun MechanicalWheel(
@@ -249,6 +279,10 @@ fun MechanicalWheel(
     fun cancelOngoingSettle() {
         settleJob?.cancel()
         settleJob = null
+        if (moving) {
+            moving = false
+            onMovingChange(false)
+        }
     }
 
     fun settleToTarget(targetIdx: Int) {
@@ -282,12 +316,18 @@ fun MechanicalWheel(
                 physics.syncToIndex(clampedTarget)
                 onCommitIndex(clampedTarget)
             } finally {
-                moving = false
-                onMovingChange(false)
+                // A new gesture may already own the wheel when an old fling is cancelled.
+                if (isActive) {
+                    moving = false
+                    onMovingChange(false)
+                }
             }
         }
     }
 
+    DisposableEffect(enabled) {
+        onDispose { cancelOngoingSettle() }
+    }
     val currentIdx = physics.selectedIndex
     val fractionalOffset = physics.position - currentIdx.toFloat() // in [-0.5, 0.5]
     val prevIdx = (currentIdx - 1).takeIf { it >= minIndex }
@@ -333,6 +373,7 @@ fun MechanicalWheel(
                 if (parseExactInput != null) {
                     add(
                         CustomAccessibilityAction("Enter exact $label") {
+                            cancelOngoingSettle()
                             showExactDialog = true
                             true
                         },
@@ -342,12 +383,12 @@ fun MechanicalWheel(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .testTag("wheel_$wheelId")
-            .widthIn(min = 84.dp)
-            .defaultMinSize(minWidth = 84.dp, minHeight = 112.dp)
-            .focusable(enabled = enabled)
+            .widthIn(min = 84.dp, max = 110.dp)
+            .height(144.dp).clipToBounds()
+            .controlFocus()
             .onKeyEvent { event ->
                 if (!enabled || event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (event.key) {
@@ -374,6 +415,7 @@ fun MechanicalWheel(
                     else -> false
                 }
             }
+            .focusable(enabled = enabled)
             .pointerInput(enabled, wheelId) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(
@@ -384,6 +426,7 @@ fun MechanicalWheel(
                         if (wasSettling) {
                             moving = false
                             onMovingChange(false)
+                            physics.syncToIndex(physics.selectedIndex)
                             onCommitIndex(physics.selectedIndex)
                         }
                         onActivate(wheelId)
@@ -439,150 +482,148 @@ fun MechanicalWheel(
                 contentDescription = label
                 stateDescription = activeFormatted
                 customActions = accessibilityActions
+                if (enabled) {
+                    progressBarRangeInfo = ProgressBarRangeInfo(currentIdx.toFloat(), minIndex.toFloat()..maxIndex.toFloat(),
+                        (maxIndex - minIndex - 1).coerceAtLeast(0))
+                    setProgress { requested ->
+                        val index = requested.roundToInt().coerceIn(minIndex, maxIndex)
+                        if (index == currentIdx) return@setProgress false
+                        cancelOngoingSettle()
+                        onActivate(wheelId)
+                        physics.syncToIndex(index)
+                        triggerDetentHaptic()
+                        onCommitIndex(index)
+                        true
+                    }
+                }
             },
-        horizontalAlignment = Alignment.CenterHorizontally,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        // Upper neighbour slot (above fixed label, keeping surrounding layout stationary — matches 12.png / 13.png)
-        Box(
-            modifier = Modifier.height(22.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (prevIdx != null && inactiveDisplayText == null && neighbourAlpha > 0.005f) {
-                val distScale = (1f - 0.12f * abs(-1f - fractionalOffset)).coerceIn(0.82f, 1f)
-                Text(
-                    text = formatValue(prevIdx),
-                    color = colors.ink.copy(alpha = neighbourAlpha),
-                    fontFamily = ReticleFontFamily,
-                    fontSize = 15.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .testTag("wheel_${wheelId}_prev")
-                        .graphicsLayer {
-                            translationY = (-fractionalOffset) * (stepPx * 0.28f)
-                            scaleX = distScale
-                            scaleY = distScale
-                        },
-                )
+        val inset = if (maxWidth < 96.dp) 7.dp else 13.dp
+        val padded = Modifier.padding(start = inset)
+        Text(label.uppercase(), padded.graphicsLayer { translationY = -25.dp.toPx() },
+            color = colors.secondaryInk, fontFamily = ReticleFontFamily, fontWeight = FontWeight.SemiBold,
+            fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 1.15.sp, maxLines = 1)
+        // Draw both sides of a detent crossing in one clipped slot. The item
+        // positions are continuous even as the nearest integer index changes.
+        val slotWidth = maxWidth.value
+        Box(padded.fillMaxWidth().height(48.dp).graphicsLayer { translationY = 10.dp.toPx() }
+            .clipToBounds(), contentAlignment = Alignment.CenterStart) {
+            for (delta in -1..1) {
+                val distance = delta - fractionalOffset
+                if (abs(distance) >= 1f || currentIdx + delta !in minIndex..maxIndex) continue
+                if (delta != 0 && (!motionEnabled || inactiveDisplayText != null)) continue
+                val formatted = if (delta == 0) activeFormatted else formatValue(currentIdx + delta)
+                val unit = formatted.endsWith("s")
+                val number = formatted.removeSuffix("s").removeSuffix(".0")
+                val font = minOf(if (number.length >= 4) 25f else 41f,
+                    (slotWidth - inset.value - if (unit) 15f else 0f) /
+                        (.62f * number.length * density.fontScale), 44f / density.fontScale).coerceAtLeast(1f)
+                val value = buildAnnotatedString {
+                    append(number)
+                    if (unit) withStyle(SpanStyle(fontSize = minOf(19f, font * .7f).sp, letterSpacing = (-.4).sp)) {
+                        append(" s")
+                    }
+                }
+                val tag = if (delta == 0) Modifier.testTag("wheel_${wheelId}_value")
+                    else Modifier.clearAndSetSemantics { }
+                Text(value, tag.graphicsLayer {
+                    translationY = if (motionEnabled) distance * 44.dp.toPx() else 0f
+                    rotationX = if (motionEnabled) -distance * 55f else 0f
+                    alpha = if (motionEnabled) 1f - abs(distance) * .85f else 1f
+                }, color = colors.ink, fontFamily = ReticleFontFamily, fontSize = font.sp, lineHeight = font.sp,
+                    fontWeight = FontWeight(430), letterSpacing = (-2).sp, maxLines = 1,
+                    style = TextStyle(fontFeatureSettings = "tnum"))
             }
         }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Fixed label
-        Text(
-            text = label,
-            color = colors.secondaryInk,
-            fontFamily = ReticleFontFamily,
-            fontSize = 13.sp,
-            maxLines = 1,
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Centered active value
-        Box(
-            modifier = Modifier.height(34.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            val centerScale = (1f - 0.08f * abs(fractionalOffset)).coerceIn(0.92f, 1f)
-            val centerAlpha = if (enabled || inactiveDisplayText != null) {
-                (1f - 0.25f * abs(fractionalOffset)).coerceIn(0.75f, 1f)
-            } else {
-                0.78f
-            }
-            Text(
-                text = activeFormatted,
-                color = colors.ink.copy(alpha = centerAlpha),
-                fontFamily = ReticleFontFamily,
-                fontSize = 25.sp,
-                fontWeight = FontWeight.Normal,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier
-                    .testTag("wheel_${wheelId}_value")
-                    .graphicsLayer {
-                        translationY = (-fractionalOffset) * (stepPx * 0.35f)
-                        scaleX = centerScale
-                        scaleY = centerScale
-                    },
-            )
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Lower neighbour slot (below centered value)
-        Box(
-            modifier = Modifier.height(22.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (nextIdx != null && inactiveDisplayText == null && neighbourAlpha > 0.005f) {
-                val distScale = (1f - 0.12f * abs(1f - fractionalOffset)).coerceIn(0.82f, 1f)
-                Text(
-                    text = formatValue(nextIdx),
-                    color = colors.ink.copy(alpha = neighbourAlpha),
-                    fontFamily = ReticleFontFamily,
-                    fontSize = 15.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .testTag("wheel_${wheelId}_next")
-                        .graphicsLayer {
-                            translationY = (-fractionalOffset) * (stepPx * 0.28f)
-                            scaleX = distScale
-                            scaleY = distScale
-                        },
-                )
+        if (inactiveDisplayText == null && neighbourAlpha > .005f) {
+            val wheelHeight = maxHeight
+            for (direction in listOf(-1, 1)) {
+                val index = (if (direction < 0) prevIdx else nextIdx) ?: continue
+                val slot = if (direction < 0) "prev" else "next"
+                Text(formatValue(index), padded.testTag("wheel_${wheelId}_$slot").graphicsLayer {
+                    translationY = direction * (minOf(53.dp.toPx(), wheelHeight.toPx() / 2 - 12.dp.toPx())) -
+                        fractionalOffset * stepPx * .28f
+                    rotationX = if (motionEnabled) -direction * 26f else 0f
+                }, color = colors.ink.copy(alpha = neighbourAlpha), fontFamily = ReticleFontFamily,
+                    fontSize = 16.sp, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
             }
         }
     }
 
-    if (showExactDialog && parseExactInput != null) {
-        var draft by remember(selectedIndex) {
-            mutableStateOf(formatValue(selectedIndex).removeSuffix("s"))
+    if (showExactDialog && parseExactInput != null && enabled) {
+        WheelEntrySheet(wheelId, label, selectedIndex, minIndex, maxIndex, formatValue, parseExactInput,
+            dismiss = { showExactDialog = false },
+            submit = { index ->
+                cancelOngoingSettle()
+                physics.syncToIndex(index)
+                onCommitIndex(index)
+                showExactDialog = false
+            })
+    }
+}
+
+@Composable
+private fun WheelEntrySheet(
+    wheelId: String,
+    label: String,
+    selected: Int,
+    min: Int,
+    max: Int,
+    format: (Int) -> String,
+    parse: (String) -> Int?,
+    dismiss: () -> Unit,
+    submit: (Int) -> Unit,
+) {
+    val colors = LocalReticleColors.current
+    val interval = wheelId == "interval"
+    fun display(index: Int) = format(index).removeSuffix("s").removeSuffix(".0")
+    var draft by remember(selected) { mutableStateOf(display(selected)) }
+    val parsed = parse(draft)?.takeIf { it in min..max }
+    val upper = maxOf(if (interval) 1200 else 240, selected).coerceAtMost(max)
+    val span = (upper - min).coerceAtLeast(1)
+    val motion = LocalMotionEnabled.current
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val reveal = remember { Animatable(if (motion) 0f else 1f) }
+        LaunchedEffect(Unit) {
+            if (motion) reveal.animateTo(1f, tween(350, easing = CubicBezierEasing(.2f, .8f, .2f, 1f)))
         }
-        val parsed = parseExactInput(draft)
-        AlertDialog(
-            onDismissRequest = { showExactDialog = false },
-            title = { Text("Set $label", fontFamily = ReticleFontFamily) },
-            text = {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (label.equals("Frames", ignoreCase = true)) {
-                            KeyboardType.Number
-                        } else {
-                            KeyboardType.Decimal
-                        },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
+            Column(Modifier.fillMaxWidth().graphicsLayer {
+                alpha = reveal.value
+                translationY = 60.dp.toPx() * (1f - reveal.value)
+            }.background(colors.background, RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, top = 23.dp, bottom = 35.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (interval) "Interval in seconds" else label, Modifier.weight(1f), color = colors.ink,
+                        fontFamily = ReticleFontFamily, fontSize = 20.sp, fontWeight = FontWeight(550))
+                    Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = dismiss)
+                        .semantics { contentDescription = "Close editor" }, contentAlignment = Alignment.Center) {
+                        Text("×", color = colors.ink, fontSize = 25.sp)
+                    }
+                }
+                BasicTextField(value = draft, onValueChange = { draft = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp)
+                        .semantics { contentDescription = "Exact $label" },
+                    textStyle = TextStyle(color = if (parsed == null) colors.accent else colors.ink,
+                        fontFamily = ReticleFontFamily, fontSize = 48.sp, textAlign = TextAlign.Center),
+                    cursorBrush = SolidColor(colors.accent),
+                    keyboardOptions = KeyboardOptions(keyboardType = if (interval) KeyboardType.Decimal else KeyboardType.Number))
+                ReticleHorizontalSlider(
+                    value = ((parsed ?: selected) - min).toFloat() / span,
+                    onValueChange = { draft = display((min + it * span).roundToInt().coerceIn(min, max)) },
+                    contentDescriptionText = "$label range",
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = parsed != null,
-                    onClick = {
-                        parsed?.let { valid ->
-                            val clamped = valid.coerceIn(minIndex, maxIndex)
-                            physics.syncToIndex(clamped)
-                            onCommitIndex(clamped)
-                        }
-                        showExactDialog = false
-                    },
-                ) {
-                    Text("Set")
+                Spacer(Modifier.height(15.dp))
+                Box(Modifier.fillMaxWidth().height(54.dp)
+                    .background(colors.ink.copy(if (parsed != null) 1f else .3f), RoundedCornerShape(28.dp))
+                    .clickable(enabled = parsed != null, role = Role.Button) { parsed?.let(submit) },
+                    contentAlignment = Alignment.Center) {
+                    Text("Done", color = colors.background, fontSize = 15.sp, fontWeight = FontWeight(550))
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExactDialog = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
+            }
+        }
     }
 }

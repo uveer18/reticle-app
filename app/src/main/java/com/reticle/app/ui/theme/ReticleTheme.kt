@@ -18,9 +18,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.reticle.app.R
 import com.reticle.app.model.AccentMode
 import com.reticle.app.model.AppearancePreferences
 import com.reticle.app.model.ThemeMode
@@ -67,17 +70,17 @@ fun buildReticlePalette(
         isDark = isDark,
         background = bg,
         ink = ink,
-        secondaryInk = ink.copy(alpha = if (isDark) 0.58f else 0.54f),
+        secondaryInk = ink.copy(alpha = if (isDark) 0.60f else 145f / 255),
         mutedInk = ink.copy(alpha = 0.36f),
         hairline = ink.copy(alpha = if (isDark) 0.12f else 0.09f),
         surfaceRow = ink.copy(alpha = if (isDark) 0.07f else 0.045f),
         glassFill = if (isDark) Color(0xE8101010) else Color(0xEBFFFFFF),
         glassBorder = ink.copy(alpha = if (isDark) 0.11f else 0.08f),
         glassScrim = if (isDark) Color(0x52000000) else Color(0x18FFFFFF),
-        dialRing = ink.copy(alpha = if (isDark) 0.18f else 0.14f),
-        dialDot = ink.copy(alpha = if (isDark) 0.09f else 0.055f),
-        dialMajorTick = ink.copy(alpha = if (isDark) 0.78f else 0.72f),
-        dialMinorTick = ink.copy(alpha = if (isDark) 0.28f else 0.24f),
+        dialRing = ink.copy(alpha = if (isDark) 19f / 255 else 14f / 255),
+        dialDot = ink.copy(alpha = 41f / 255),
+        dialMajorTick = ink.copy(alpha = .65f),
+        dialMinorTick = ink.copy(alpha = .23f),
         dialHandTip = ink,
         accent = accent,
         onAccent = onAccent,
@@ -94,7 +97,13 @@ val LocalReticleColors = staticCompositionLocalOf {
 val LocalMotionEnabled = staticCompositionLocalOf { true }
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
 
-val ReticleFontFamily: FontFamily = FontFamily.SansSerif
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+val ReticleFontFamily = FontFamily(
+    listOf(400, 430, 500, 550, 600, 700).map { weight ->
+        Font(R.font.inter_variable, weight = FontWeight(weight),
+            variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+    },
+)
 
 private val ReticleTypography = Typography(
     displayLarge = TextStyle(

@@ -1,40 +1,48 @@
 package com.reticle.app.ui.screens
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,10 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -54,9 +66,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reticle.app.model.CaptureMode
-import com.reticle.app.model.ConnectionState
 import com.reticle.app.model.ForegroundServiceState
 import com.reticle.app.model.SessionSnapshot
+import com.reticle.app.ui.components.ControlFocus
+import com.reticle.app.ui.components.DialPhaseMath
+import com.reticle.app.ui.components.FocusOutline
+import com.reticle.app.ui.components.LocalControlFocus
 import com.reticle.app.ui.components.MechanicalWheel
 import com.reticle.app.ui.components.ProgressDial
 import com.reticle.app.ui.components.ReticleActionCircleButton
@@ -65,10 +80,12 @@ import com.reticle.app.ui.components.ReticlePrimaryPillButton
 import com.reticle.app.ui.components.ReticleTextAction
 import com.reticle.app.ui.components.SettingsSliderGlyph
 import com.reticle.app.ui.components.WheelSpecs
+import com.reticle.app.ui.components.controlFocus
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 enum class PrimaryActionKind {
     CONNECT,
@@ -84,6 +101,7 @@ data class SessionScreenUiState(
     val isNetworkInterrupted: Boolean,
     val isCameraReady: Boolean,
     val cameraChipLabel: String = "α7 II",
+    val modelName: String = "",
     val wifiSsid: String = "",
     val cameraReadinessLabel: String = "Offline",
     val rawConfirmed: Boolean = false,
@@ -143,7 +161,7 @@ data class SessionScreenUiState(
 
     val dialStatusText: String
         get() {
-            previewDialStatusOverride?.let { return it }
+            previewDialStatusOverride?.takeUnless { it.endsWith("s") }?.let { return it }
             return when {
                 isStopping -> "Stopping..."
                 session.isAwaitingUser && isSessionActive -> "Action needed"
@@ -151,13 +169,13 @@ data class SessionScreenUiState(
                 isSessionActive && session.sessionState == "INITIALIZING" -> "Starting..."
                 isSessionActive && session.mode == CaptureMode.IMMEDIATE -> {
                     when (session.engineState) {
-                        "CAPTURING" -> "Capturing..."
+                        "CAPTURING" -> "Capturing"
                         "WAITING_READY" -> "Waiting..."
-                        else -> if (autoRefillImmediate) "Capturing..." else "Ready · tap shot"
+                        else -> if (autoRefillImmediate) "Capturing" else "Ready · tap shot"
                     }
                 }
                 isSessionActive && session.engineState == "WAITING_READY" -> "0.0s · Waiting"
-                isSessionActive -> "Capturing..."
+                isSessionActive -> "Capturing"
                 isTerminalVisible && session.sessionState == "COMPLETED" -> "Complete"
                 isTerminalVisible -> "Stopped"
                 !isConnected -> "Offline"
@@ -205,174 +223,158 @@ fun SessionScreen(
     var intervalMoving by remember { mutableStateOf(false) }
     val anyWheelUnsettled = framesMoving || intervalMoving
 
-    var modeDropdownOpen by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.background),
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp),
-        ) {
-            val fontScale = LocalDensity.current.fontScale
-            val compactHeight = maxHeight < 650.dp || fontScale > 1.25f
-            val dialSize = when {
-                maxHeight < 600.dp && fontScale > 1.25f -> 184.dp
-                maxHeight < 600.dp -> 212.dp
-                maxHeight < 680.dp || fontScale > 1.35f -> 244.dp
-                else -> 292.dp
-            }
-            val primaryDiameter = if (maxHeight < 600.dp) 76.dp else 86.dp
-
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Spacer(modifier = Modifier.height(if (compactHeight) 8.dp else 14.dp))
-
-                // 1. Header (`ReticleHeader`)
-                ReticleHeader(
-                    isConnected = state.isConnected,
-                    showStatusDot = state.isConnected && !state.isNetworkInterrupted && !state.session.isRecovering,
-                    cameraChipLabel = state.cameraChipLabel,
-                    cameraMenuOpen = state.cameraMenuOpen,
-                    settingsOpen = state.settingsOpen,
-                    hideLogo = state.hideHeaderLogoForOpening,
-                    onCameraChipClick = {
-                        if (state.isConnected) onToggleCameraMenu() else onOpenPairing()
-                    },
-                    onSettingsClick = onOpenSettings,
-                )
-
-                Spacer(modifier = Modifier.weight(1f, fill = true))
-
-                // 2. Central circular dial (`ProgressDial`)
-                ProgressDial(
-                    finalizedFrames = state.dialFinalized,
-                    targetFrames = state.dialTarget,
-                    statusLabel = state.dialStatusText,
-                    mode = if (state.isSessionActive || state.isTerminalVisible) state.session.mode else state.mode,
-                    isRunning = state.isSessionActive && state.session.sessionState == "RUNNING" && !state.session.isRecovering && !state.isStopping,
-                    intervalSeconds = state.session.intervalSeconds ?: WheelSpecs.tenthsToSeconds(state.configuredIntervalTenths),
-                    nextSlotDeadlineElapsedMs = state.session.nextSlotDeadlineElapsedMs,
-                    diameter = dialSize,
-                    staticHandPhaseOverride = state.previewDialPhaseOverride,
-                    nowProvider = nowProvider ?: {
-                        try {
-                            android.os.SystemClock.elapsedRealtime()
-                        } catch (_: Throwable) {
-                            System.nanoTime() / 1_000_000L
-                        }
-                    },
-                )
-
-                Spacer(modifier = Modifier.height(if (compactHeight) 14.dp else 24.dp))
-
-                // 3. Details handle + ModeSelector / Session details (`15`)
-                DetailsHandleAndInfoBand(
-                    detailsExpanded = state.detailsExpanded,
-                    mode = state.mode,
-                    autoRefillImmediate = state.autoRefillImmediate,
-                    editsEnabled = state.editsEnabled,
-                    session = state.session,
-                    isSessionActiveOrTerminal = state.isSessionActive || state.isTerminalVisible,
-                    modeDropdownOpen = modeDropdownOpen,
-                    onToggleDetails = onToggleDetails,
-                    onOpenModeDropdown = { if (state.editsEnabled) modeDropdownOpen = true },
-                    onDismissModeDropdown = { modeDropdownOpen = false },
-                    onSelectMode = { mode, autoRefill ->
-                        modeDropdownOpen = false
-                        onSelectMode(mode, autoRefill)
-                    },
-                )
-
-                // Manual immediate trigger pill (only when active in manual immediate mode)
-                if (state.isSessionActive &&
-                    state.session.mode == CaptureMode.IMMEDIATE &&
-                    !state.autoRefillImmediate &&
-                    !state.isStopping &&
-                    !state.session.isAwaitingUser
-                ) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    ReticleTextAction(
-                        text = "Trigger shot",
-                        color = colors.accent,
-                        onClick = onTriggerManualImmediateShot,
-                    )
+    val now = nowProvider ?: android.os.SystemClock::elapsedRealtime
+    val session = state.session
+    val intervalRunning = state.isSessionActive && session.sessionState == "RUNNING" &&
+        !session.isRecovering && !state.isStopping && !session.isAwaitingUser && !state.isNetworkInterrupted
+    val deadline = session.nextSlotDeadlineElapsedMs.takeIf { intervalRunning && session.mode == CaptureMode.INTERVAL }
+    val expanded = state.detailsExpanded
+    val needsRaw = state.editsEnabled && state.isConnected && state.isCameraReady && !state.rawConfirmed
+    val focus = remember { ControlFocus() }
+    CompositionLocalProvider(LocalControlFocus provides focus) {
+        BoxWithConstraints(modifier.fillMaxSize().background(colors.background)
+            .statusBarsPadding().navigationBarsPadding()) {
+            val compact = maxHeight < 570.dp
+            val deckHeight = if (compact) 120.dp else 144.dp
+            val diameter = minOf(124.dp, (maxWidth - 28.dp) * (1.3f / 3.3f) - 12.dp, deckHeight - 12.dp)
+            val bottom = maxOf(0.dp, 38.dp - with(LocalDensity.current) {
+                WindowInsets.navigationBars.getBottom(this).toDp()
+            })
+            val landscape = maxHeight < 440.dp
+            val panel = Modifier.fillMaxSize().padding(bottom = if (compact) 0.dp else bottom)
+            val backdrop = rememberGraphicsLayer()
+            val menuVisible = state.cameraMenuOpen && state.isConnected
+            val surface = if (menuVisible) panel.clearAndSetSemantics { }.drawWithContent {
+                backdrop.record { this@drawWithContent.drawContent() }
+                drawLayer(backdrop)
+            } else if (state.hideHeaderLogoForOpening) panel.clearAndSetSemantics { } else panel
+            Column(surface) {
+                Row(Modifier.fillMaxWidth().height(65.dp).padding(start = 20.dp, top = 10.dp, end = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).graphicsLayer { alpha = if (state.hideHeaderLogoForOpening) 0f else 1f }) {
+                        ReticleLogoLockup(markSize = 36.dp, wordmarkSize = 26.sp, spacing = 8.dp)
+                    }
+                    Spacer(Modifier.width(82.dp))
+                    Box(Modifier.size(48.dp).controlFocus().clickable(role = Role.Button, onClick = onOpenSettings)
+                        .semantics { contentDescription = "Settings" }, contentAlignment = Alignment.Center) {
+                        SettingsSliderGlyph(settingsOpen = state.settingsOpen, size = 23.dp)
+                    }
                 }
-
-                // Live intervention controls when recovery exhausted or critical fault requires user decision
-                state.session.intervention?.takeIf { state.isSessionActive && state.session.isAwaitingUser }?.let { req ->
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LiveInterventionStrip(
-                        reason = req.reason,
-                        critical = req.critical,
-                        onReconnect = onAuthorizeReconnect,
-                        onTerminate = onAuthorizeTerminate,
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f, fill = true))
-
-                // 4. Bottom control deck: Frames wheel | Interval wheel | Circular Primary Action
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = if (compactHeight) 14.dp else 26.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    MechanicalWheel(
-                        wheelId = "frames",
-                        label = "Frames",
-                        selectedIndex = state.configuredFrames,
-                        minIndex = WheelSpecs.MIN_FRAMES,
-                        maxIndex = WheelSpecs.MAX_FRAMES,
-                        formatValue = WheelSpecs::formatFrames,
-                        activeWheelId = activeWheelId,
-                        previewEpoch = previewEpoch,
-                        enabled = state.editsEnabled,
-                        onActivate = { id ->
-                            activeWheelId = id
-                            previewEpoch++
-                        },
-                        onMovingChange = { moving -> framesMoving = moving },
-                        onCommitIndex = onFramesCommitted,
-                        parseExactInput = { raw ->
-                            raw.trim().toIntOrNull()?.takeIf { it in WheelSpecs.MIN_FRAMES..WheelSpecs.MAX_FRAMES }
-                        },
-                        forcePreviewVisibleForScreenshot = state.previewActiveWheelId == "frames",
-                    )
-
-                    MechanicalWheel(
-                        wheelId = "interval",
-                        label = "Interval",
-                        selectedIndex = state.configuredIntervalTenths,
-                        minIndex = WheelSpecs.MIN_INTERVAL_TENTHS,
-                        maxIndex = WheelSpecs.MAX_INTERVAL_TENTHS,
-                        formatValue = WheelSpecs::formatIntervalTenths,
-                        activeWheelId = activeWheelId,
-                        previewEpoch = previewEpoch,
-                        enabled = state.editsEnabled && state.mode == CaptureMode.INTERVAL,
-                        inactiveDisplayText = if (state.mode == CaptureMode.IMMEDIATE) "—" else null,
-                        onActivate = { id ->
-                            activeWheelId = id
-                            previewEpoch++
-                        },
-                        onMovingChange = { moving -> intervalMoving = moving },
-                        onCommitIndex = onIntervalTenthsCommitted,
-                        parseExactInput = { raw ->
-                            raw.trim().toDoubleOrNull()?.let { sec ->
-                                if (sec > 0.0) WheelSpecs.secondsToTenths(sec) else null
+                val showExtra = expanded || session.isAwaitingUser && state.isSessionActive || landscape
+                val scroll = showExtra && (compact || LocalDensity.current.fontScale > 1.3f)
+                Column(Modifier.weight(1f).fillMaxWidth().then(
+                    if (scroll)
+                        Modifier.verticalScroll(rememberScrollState()) else Modifier
+                )) {
+                    key(session.sessionId) {
+                        ProgressDial(
+                            finalizedFrames = state.dialFinalized,
+                            targetFrames = state.dialTarget,
+                            statusLabel = if (needsRaw) "RAW confirmation required" else state.dialStatusText,
+                            mode = if (state.editsEnabled) state.mode else session.mode,
+                            isRunning = intervalRunning,
+                            intervalSeconds = session.intervalSeconds,
+                            nextSlotDeadlineElapsedMs = deadline,
+                            staticHandPhaseOverride = state.previewDialPhaseOverride.takeIf { intervalRunning },
+                            nowProvider = now,
+                            sessionVisible = !state.editsEnabled,
+                            showCountdown = false,
+                            modifier = if (scroll)
+                                Modifier.height(180.dp) else Modifier.weight(1f),
+                        )
+                    }
+                    DetailsHandle(expanded, onToggleDetails)
+                    AnimatedVisibility(expanded,
+                        enter = expandVertically(tween(if (motionEnabled) 220 else 0)) + fadeIn(tween(if (motionEnabled) 220 else 0)),
+                        exit = shrinkVertically(tween(if (motionEnabled) 220 else 0)) + fadeOut(tween(if (motionEnabled) 180 else 0))) {
+                        SessionMetrics(state)
+                    }
+                    if (state.editsEnabled) {
+                        Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(48.dp)) {
+                            listOf(CaptureMode.INTERVAL, CaptureMode.IMMEDIATE).forEach { mode ->
+                                val active = mode == state.mode
+                                Row(Modifier.weight(1f).fillMaxSize().controlFocus().selectable(
+                                    selected = active, enabled = !anyWheelUnsettled, role = Role.Tab,
+                                    onClick = { onSelectMode(mode, state.autoRefillImmediate) }),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                    Text(if (mode == CaptureMode.INTERVAL) "Interval" else "Immediate",
+                                        color = if (active) colors.ink else colors.secondaryInk, fontSize = 14.sp,
+                                        fontFamily = ReticleFontFamily, letterSpacing = (-.3).sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                                    if (active) {
+                                        Spacer(Modifier.width(7.dp))
+                                        Box(Modifier.size(5.dp).background(colors.accent, CircleShape))
+                                    }
+                                }
                             }
-                        },
-                        forcePreviewVisibleForScreenshot = state.previewActiveWheelId == "interval",
-                    )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    if (state.isSessionActive && session.mode == CaptureMode.IMMEDIATE &&
+                        !state.autoRefillImmediate && !state.isStopping && !session.isAwaitingUser) {
+                        ReticleTextAction("Queue shot", onTriggerManualImmediateShot, color = colors.accent)
+                    }
+                    session.intervention?.takeIf { state.isSessionActive && session.isAwaitingUser }?.let {
+                        LiveInterventionStrip(it.reason, it.critical, onAuthorizeReconnect, onAuthorizeTerminate)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(deckHeight),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (!state.editsEnabled) {
+                        LiveMetrics(state, deadline, now, Modifier.weight(2f))
+                    } else {
+                        MechanicalWheel(
+                            wheelId = "frames",
+                            modifier = Modifier.weight(1f),
+                            label = "Frames",
+                            selectedIndex = state.configuredFrames,
+                            minIndex = WheelSpecs.MIN_FRAMES,
+                            maxIndex = WheelSpecs.MAX_FRAMES,
+                            formatValue = WheelSpecs::formatFrames,
+                            activeWheelId = activeWheelId,
+                            previewEpoch = previewEpoch,
+                            enabled = state.editsEnabled,
+                            onActivate = { id ->
+                                activeWheelId = id
+                                previewEpoch++
+                            },
+                            onMovingChange = { moving -> framesMoving = moving },
+                            onCommitIndex = onFramesCommitted,
+                            parseExactInput = { raw ->
+                                raw.trim().toIntOrNull()?.takeIf { it in WheelSpecs.MIN_FRAMES..WheelSpecs.MAX_FRAMES }
+                            },
+                            forcePreviewVisibleForScreenshot = state.previewActiveWheelId == "frames",
+                        )
+
+                        if (state.mode == CaptureMode.IMMEDIATE) {
+                            ValueCell("Queue", if (state.autoRefillImmediate) "Auto" else "Tap",
+                                Modifier.weight(1f).controlFocus().clickable {
+                                    onSelectMode(CaptureMode.IMMEDIATE, !state.autoRefillImmediate)
+                                })
+                        } else {
+                            MechanicalWheel(
+                                wheelId = "interval",
+                                modifier = Modifier.weight(1f),
+                                label = "Interval",
+                                selectedIndex = state.configuredIntervalTenths,
+                                minIndex = WheelSpecs.MIN_INTERVAL_TENTHS,
+                                maxIndex = WheelSpecs.MAX_INTERVAL_TENTHS,
+                                formatValue = WheelSpecs::formatIntervalTenths,
+                                activeWheelId = activeWheelId,
+                                previewEpoch = previewEpoch,
+                                enabled = state.editsEnabled && state.mode == CaptureMode.INTERVAL,
+                                onActivate = { id ->
+                                    activeWheelId = id
+                                    previewEpoch++
+                                },
+                                onMovingChange = { moving -> intervalMoving = moving },
+                                onCommitIndex = onIntervalTenthsCommitted,
+                                parseExactInput = WheelSpecs::parseIntervalTenths,
+                                forcePreviewVisibleForScreenshot = state.previewActiveWheelId == "interval",
+                            )
+
+                        }
+                    }
 
                     val primaryEnabled = when (state.primaryAction) {
                         PrimaryActionKind.WAIT -> false
@@ -382,7 +384,9 @@ fun SessionScreen(
 
                     ReticleActionCircleButton(
                         label = state.primaryActionLabel,
-                        diameter = primaryDiameter,
+                        diameter = diameter,
+                        modifier = Modifier.weight(1.3f),
+                        kind = state.primaryAction,
                         enabled = primaryEnabled,
                         onClick = {
                             when (state.primaryAction) {
@@ -402,291 +406,114 @@ fun SessionScreen(
                         },
                     )
                 }
+                if (needsRaw) {
+                    Box(Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onToggleCameraMenu),
+                        contentAlignment = Alignment.Center) {
+                        Text("Confirm RAW in ${state.cameraChipLabel} ↗", color = colors.accent, fontSize = 12.sp)
+                    }
+                }
             }
+            CameraPopoverOverlay(
+                state, backdrop, onOpenPairing, onToggleCameraMenu, onDismissCameraMenu,
+                onToggleRawConfirmed, onDisconnectCamera,
+            )
+            FocusOutline(focus)
         }
-
-        // Anchored camera glass popover (`09`, `10`)
-        CameraPopoverOverlay(
-            visible = state.cameraMenuOpen && state.isConnected,
-            cameraChipLabel = state.cameraChipLabel,
-            showStatusDot = state.isConnected && !state.isNetworkInterrupted && !state.session.isRecovering,
-            wifiDisplayName = state.wifiSsid,
-            cameraReadinessLabel = state.cameraReadinessLabel,
-            rawConfirmed = state.rawConfirmed,
-            controlsLocked = state.isSessionActive,
-            onToggleRawConfirmed = onToggleRawConfirmed,
-            onDisconnect = onDisconnectCamera,
-            onDismiss = onDismissCameraMenu,
-        )
     }
 }
 
 @Composable
-private fun ReticleHeader(
-    isConnected: Boolean,
-    showStatusDot: Boolean,
-    cameraChipLabel: String,
-    cameraMenuOpen: Boolean,
-    settingsOpen: Boolean,
-    hideLogo: Boolean,
-    onCameraChipClick: () -> Unit,
-    onSettingsClick: () -> Unit,
-) {
+private fun DetailsHandle(expanded: Boolean, toggle: (Boolean) -> Unit) {
     val colors = LocalReticleColors.current
-    val motionEnabled = LocalMotionEnabled.current
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (cameraMenuOpen) 180f else 0f,
-        animationSpec = tween(durationMillis = if (motionEnabled) 220 else 0),
-        label = "camera chevron",
-    )
-
-    val chipAlpha by animateFloatAsState(
-        targetValue = if (cameraMenuOpen && isConnected) 0f else 1f,
-        animationSpec = tween(durationMillis = if (motionEnabled) 200 else 0),
-        label = "camera chip alpha",
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Box(modifier = Modifier.graphicsLayer { alpha = if (hideLogo) 0f else 1f }) {
-            ReticleLogoLockup(
-                markSize = 26.dp,
-                wordmarkSize = 23.sp,
-                spacing = 8.dp,
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val hover by interaction.collectIsHoveredAsState()
+    val progress by animateFloatAsState(if (pressed || hover) 1f else 0f,
+        tween(if (LocalMotionEnabled.current) 250 else 0), label = "Details grip")
+    Box(Modifier.fillMaxWidth().height(48.dp)
+        .clickable(interactionSource = interaction, indication = null) { toggle(!expanded) }
+        .pointerInput(expanded) {
+            var distance = 0f
+            detectVerticalDragGestures(
+                onDragStart = { distance = 0f },
+                onVerticalDrag = { change, dy -> change.consume(); distance += dy },
+                onDragEnd = { if (kotlin.math.abs(distance) > 15.dp.toPx()) toggle(distance < 0) },
             )
-        }
+        }.semantics { contentDescription = if (expanded) "Collapse session details" else "Expand session details" },
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.graphicsLayer { translationY = 3.dp.toPx() }.width((48 + 20 * progress).dp).height(4.dp)
+            .background(colors.ink.copy(alpha = .25f + .45f * progress), CircleShape))
+    }
+}
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // Camera status chip (`Offline` or `• α7 II ⌄`); cleared while expanded in popover
-            Row(
-                modifier = Modifier
-                    .graphicsLayer { alpha = chipAlpha }
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = !cameraMenuOpen, role = Role.Button, onClick = onCameraChipClick)
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-                    .semantics {
-                        contentDescription = if (isConnected) "Camera menu $cameraChipLabel" else "Offline, tap to connect camera"
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                if (isConnected) {
-                    if (showStatusDot) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(colors.accent),
-                        )
+@Composable
+private fun SessionMetrics(state: SessionScreenUiState) {
+    val colors = LocalReticleColors.current
+    val session = if (state.editsEnabled) SessionSnapshot() else state.session
+    val items = listOf("Acknowledged" to session.acknowledged, "Failed" to session.failed,
+        "Ambiguous" to session.ambiguous, "Remaining" to (state.dialTarget - state.dialFinalized).coerceAtLeast(0),
+        "Recoveries" to session.recoveryEpisodes, "Format" to if (state.rawConfirmed) "RAW" else "—")
+    Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        items.chunked(3).forEach { group ->
+            Row(Modifier.fillMaxWidth()) {
+                group.forEach { (name, value) ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(name, fontSize = 11.sp, lineHeight = 14.sp, color = colors.secondaryInk)
+                        Spacer(Modifier.height(4.dp))
+                        val issue = (name == "Failed" || name == "Ambiguous") && value != 0
+                        Text(value.toString(), fontSize = 22.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium,
+                            color = if (issue) colors.accent else colors.ink)
                     }
-                    Text(
-                        text = cameraChipLabel,
-                        color = colors.ink,
-                        fontFamily = ReticleFontFamily,
-                        fontSize = 15.sp,
-                    )
-                    Text(
-                        text = "⌄",
-                        color = colors.ink,
-                        fontSize = 15.sp,
-                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
-                    )
-                } else {
-                    Text(
-                        text = "Offline",
-                        color = colors.ink,
-                        fontFamily = ReticleFontFamily,
-                        fontSize = 15.sp,
-                    )
                 }
-            }
-
-            // Settings animated slider glyph (`48 dp` target)
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onSettingsClick)
-                    .semantics { contentDescription = "Settings" },
-                contentAlignment = Alignment.Center,
-            ) {
-                SettingsSliderGlyph(
-                    settingsOpen = settingsOpen,
-                    size = 22.dp,
-                )
             }
         }
     }
 }
 
 @Composable
-private fun DetailsHandleAndInfoBand(
-    detailsExpanded: Boolean,
-    mode: CaptureMode,
-    autoRefillImmediate: Boolean,
-    editsEnabled: Boolean,
-    session: SessionSnapshot,
-    isSessionActiveOrTerminal: Boolean,
-    modeDropdownOpen: Boolean,
-    onToggleDetails: (Boolean) -> Unit,
-    onOpenModeDropdown: () -> Unit,
-    onDismissModeDropdown: () -> Unit,
-    onSelectMode: (CaptureMode, Boolean) -> Unit,
-) {
-    val colors = LocalReticleColors.current
-    val motionEnabled = LocalMotionEnabled.current
-    var dragAccum by remember { mutableFloatStateOf(0f) }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Swipeable & tappable handle (`15 · Session details`)
-        Box(
-            modifier = Modifier
-                .defaultMinSize(minWidth = 96.dp, minHeight = 32.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(
-                    role = Role.Button,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { onToggleDetails(!detailsExpanded) },
-                )
-                .pointerInput(detailsExpanded) {
-                    detectVerticalDragGestures(
-                        onDragStart = { dragAccum = 0f },
-                        onVerticalDrag = { change, dy ->
-                            change.consume()
-                            dragAccum += dy
-                        },
-                        onDragEnd = {
-                            if (dragAccum < -18f && !detailsExpanded) {
-                                onToggleDetails(true)
-                            } else if (dragAccum > 18f && detailsExpanded) {
-                                onToggleDetails(false)
-                            }
-                        },
-                    )
-                }
-                .semantics {
-                    contentDescription = if (detailsExpanded) "Collapse session details" else "Expand session details"
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(colors.mutedInk.copy(alpha = 0.55f)),
-            )
+private fun LiveMetrics(state: SessionScreenUiState, deadline: Long?, now: () -> Long, modifier: Modifier) {
+    val session = state.session
+    var left by remember(deadline) { mutableStateOf(DialPhaseMath.remainingMs(deadline, now())) }
+    LaunchedEffect(deadline) {
+        while (left > 0) {
+            delay(minOf(100L, left))
+            left = DialPhaseMath.remainingMs(deadline, now())
         }
+    }
+    val next = when {
+        deadline != null -> DialPhaseMath.formatCountdownSeconds(left)
+        state.isTerminalVisible || state.isStopping -> "—"
+        state.previewDialStatusOverride?.endsWith("s") == true -> state.previewDialStatusOverride
+        session.mode == CaptureMode.IMMEDIATE && !state.autoRefillImmediate -> "Tap"
+        else -> "—"
+    }
+    Column(modifier) {
+        Row(Modifier.weight(1f)) {
+            ValueCell("Elapsed", formatMmSs(session.elapsedSeconds), Modifier.weight(1f))
+            ValueCell("Est. left", session.estimatedRemainingSeconds?.takeUnless { state.isTerminalVisible }
+                ?.let(::formatMmSs) ?: "—", Modifier.weight(1f))
+        }
+        Row(Modifier.weight(1f)) {
+            ValueCell("Next in", next, Modifier.weight(1f))
+            ValueCell("Left", (state.dialTarget - state.dialFinalized).coerceAtLeast(0).toString(), Modifier.weight(1f))
+        }
+    }
+}
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        AnimatedContent(
-            targetState = detailsExpanded,
-            transitionSpec = {
-                val dur = if (motionEnabled) 220 else 0
-                fadeIn(tween(dur)) togetherWith fadeOut(tween(dur))
-            },
-            label = "details band",
-        ) { expanded ->
-            if (expanded) {
-                val ack = if (isSessionActiveOrTerminal) session.acknowledged else 0
-                val fail = if (isSessionActiveOrTerminal) session.failed else 0
-                val unc = if (isSessionActiveOrTerminal) session.ambiguous else 0
-                val elapsedText = formatMmSs(if (isSessionActiveOrTerminal) session.elapsedSeconds else 0.0)
-                val etaSeconds = if (isSessionActiveOrTerminal) session.estimatedRemainingSeconds else null
-                val timingLine = if (etaSeconds != null && etaSeconds > 0.5) {
-                    "$elapsedText elapsed · ~${formatMmSs(etaSeconds)} left"
-                } else {
-                    "$elapsedText elapsed"
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "$ack acknowledged · $fail failed · $unc uncertain",
-                        color = colors.ink,
-                        fontFamily = ReticleFontFamily,
-                        fontSize = 13.5.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = timingLine,
-                        color = colors.secondaryInk,
-                        fontFamily = ReticleFontFamily,
-                        fontSize = 13.5.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                Box(contentAlignment = Alignment.Center) {
-                    val modeLabel = when {
-                        mode == CaptureMode.INTERVAL -> "Interval"
-                        autoRefillImmediate -> "Immediate"
-                        else -> "Immediate · Manual"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(
-                                enabled = editsEnabled,
-                                role = Role.Button,
-                                onClick = onOpenModeDropdown,
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = modeLabel,
-                            color = if (editsEnabled) colors.ink else colors.secondaryInk,
-                            fontFamily = ReticleFontFamily,
-                            fontSize = 15.sp,
-                        )
-                        Text(
-                            text = "⌄",
-                            color = if (editsEnabled) colors.ink else colors.secondaryInk,
-                            fontSize = 15.sp,
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = modeDropdownOpen,
-                        onDismissRequest = onDismissModeDropdown,
-                        containerColor = colors.background,
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Interval", color = colors.ink, fontFamily = ReticleFontFamily) },
-                            onClick = { onSelectMode(CaptureMode.INTERVAL, true) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Immediate", color = colors.ink, fontFamily = ReticleFontFamily) },
-                            onClick = { onSelectMode(CaptureMode.IMMEDIATE, true) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Immediate (Manual)", color = colors.ink, fontFamily = ReticleFontFamily) },
-                            onClick = { onSelectMode(CaptureMode.IMMEDIATE, false) },
-                        )
-                    }
-                }
-            }
+@Composable
+private fun ValueCell(label: String, value: String, modifier: Modifier) {
+    val colors = LocalReticleColors.current
+    BoxWithConstraints(modifier.fillMaxHeight().padding(start = 13.dp), contentAlignment = Alignment.CenterStart) {
+        val scale = LocalDensity.current.fontScale
+        val font = minOf(25f, maxWidth.value / (.63f * value.length * scale), maxHeight.value / (2f * scale))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val labelSize = minOf(10f, this@BoxWithConstraints.maxWidth.value / (label.length * .85f * scale))
+            Text(label.uppercase(), color = colors.secondaryInk, fontSize = labelSize.sp, lineHeight = (labelSize * 1.2f).sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = 1.15.sp, maxLines = 1)
+            Text(value, fontFamily = ReticleFontFamily, fontSize = font.sp, lineHeight = font.sp,
+                letterSpacing = (-1).sp, fontWeight = FontWeight(430), color = colors.ink, maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"))
         }
     }
 }

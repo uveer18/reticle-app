@@ -32,6 +32,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -76,6 +80,16 @@ class MechanicalWheelAndControlsTest {
         var ticks = 0
         override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
             ticks += 1
+        }
+    }
+
+    @Test
+    fun exactIntervalEntryUsesSupportedTenthsWithoutRoundingOrClamping() {
+        assertEquals(1, WheelSpecs.parseIntervalTenths(".1"))
+        assertEquals(51, WheelSpecs.parseIntervalTenths("5,10"))
+        assertEquals(36000, WheelSpecs.parseIntervalTenths("3600.0"))
+        listOf("", "0", "-1", "NaN", "0.15", "3600.1", "1.2.3").forEach {
+            assertEquals(null, WheelSpecs.parseIntervalTenths(it))
         }
     }
 
@@ -376,6 +390,30 @@ class MechanicalWheelAndControlsTest {
         }
         composeRule.waitForIdle()
         assertEquals(49, intervalTenths)
+
+        val editor = framesNode.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .first { it.label == "Enter exact Frames" }
+        composeRule.runOnIdle {
+            editor.action()
+        }
+        val entry = composeRule.onNodeWithContentDescription("Exact Frames")
+        entry.performTextReplacement("10000")
+        entry.assertTextEquals("10000")
+        composeRule.onNodeWithText("Done").assertIsNotEnabled()
+        entry.performTextReplacement("9999")
+        entry.assertTextEquals("9999")
+        composeRule.onNodeWithText("Done").assertIsEnabled().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(9999, frames)
+        assertEquals(49, intervalTenths)
+
+        composeRule.onNodeWithTag("wheel_frames").performTouchInput { longClick() }
+        entry.performTextReplacement("240")
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Done").assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(240, frames)
     }
 
     @Test

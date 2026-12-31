@@ -43,13 +43,13 @@ private val FixtureInterrupted = InterruptedSessionProjection(
 )
 
 @Composable
-private fun PreviewSessionHost(
+internal fun PreviewSessionHost(
     state: SessionScreenUiState,
     prefs: AppearancePreferences = LightPrefs,
 ) {
     ReticleTheme(preferences = prefs) {
         SessionScreen(
-            state = state,
+            state = if (state.isTerminalVisible) state.copy(detailsExpanded = true) else state,
             onOpenPairing = {},
             onToggleCameraMenu = {},
             onDismissCameraMenu = {},
