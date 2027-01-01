@@ -169,12 +169,20 @@ object SnapshotParser {
             applicationName = ident?.optNullableString("application_name"),
             apiVersion = ident?.optNullableString("api_version"),
             udn = ident?.optNullableString("udn") ?: ident?.optNullableString("stable_device_id"),
+            descriptorLocation = ident?.optNullableString("descriptor_location"),
             cameraStatus = obj.optNullableString("cameraStatus"),
             readyForCapture = obj.optBoolean("readyForCapture", false),
             storageStatus = obj.optNullableString("storageStatus"),
             criticalIntervention = obj.optNullableString("criticalIntervention"),
             rawValidationStatus = raw?.optNullableString("status"),
             rawValidationDetail = raw?.optNullableString("detail"),
+            stillQuality = obj.optNullableString("stillQuality") ?: raw?.optNullableString("current_quality"),
+            batteryPercent = if (obj.has("batteryPercent") && !obj.isNull("batteryPercent")) {
+                obj.optInt("batteryPercent")
+            } else {
+                null
+            },
+            batteryStatus = obj.optNullableString("batteryStatus"),
             snapshotLatencyMs = if (obj.has("snapshotLatencyMs") && !obj.isNull("snapshotLatencyMs")) {
                 obj.optDouble("snapshotLatencyMs")
             } else {

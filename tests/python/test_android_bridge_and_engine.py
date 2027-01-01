@@ -658,6 +658,54 @@ class AndroidBridgeIntegrationTests(unittest.TestCase):
         finally:
             server.stop()
 
+    def test_camera_controls_apply_cap_battery_and_format(self) -> None:
+        from reticle_android.camera_settings import MAX_SHOOTING_CONTROLS, controls_json
+
+        sim = DebugSonySimulator(exposure_delay_s=0.0)
+        sim.settings["ContShootingMode"] = [
+            {"contShootingMode": "Single", "candidate": ["Single", "Continuous", "Spd Priority Cont."]},
+        ]
+        sim.settings["SelfTimer"] = [0, [0, 2, 10]]
+        endpoint = sim.start()
+        try:
+            disc = json.loads(discover_and_verify_json(None, endpoint, None, True))
+            self.assertTrue(disc["ok"])
+            self.assertEqual(disc["stillQuality"], "RAW+JPEG")
+            self.assertEqual(disc["batteryPercent"], 75)
+
+            class AlwaysCurrent:
+                def call(self) -> bool:
+                    return True
+
+            # Initial read: 9 available controls on sim, capped strictly at MAX_SHOOTING_CONTROLS (7), includes EV & Drive mode
+            read_res = json.loads(
+                controls_json(endpoint, "127.0.0.1", True, sim.udn, AlwaysCurrent(), None, None, None)
+            )
+            self.assertIsNone(read_res.get("error"))
+            rows = read_res["controls"]
+            self.assertEqual(len(rows), MAX_SHOOTING_CONTROLS)
+            keys = [r["key"] for r in rows]
+            self.assertIn("ev", keys)
+            self.assertIn("drive", keys)
+
+            # Applying a setting with real UDN succeeds (regression test for false identity mismatch bug)
+            apply_res = json.loads(
+                controls_json(endpoint, "127.0.0.1", True, sim.udn, AlwaysCurrent(), "drive", "Continuous", None)
+            )
+            self.assertIsNone(apply_res.get("error"))
+            drive_row = next(r for r in apply_res["controls"] if r["key"] == "drive")
+            self.assertEqual(drive_row["value"], "Continuous")
+
+            # Applying EV works too
+            ev_res = json.loads(
+                controls_json(endpoint, "127.0.0.1", True, sim.udn, AlwaysCurrent(), "ev", "+1.0 EV", None)
+            )
+            self.assertIsNone(ev_res.get("error"))
+            ev_row = next(r for r in ev_res["controls"] if r["key"] == "ev")
+            self.assertEqual(ev_row["value"], "+1.0 EV")
+        finally:
+            sim.stop()
+
 
 def _capture_intervention(
     raw: str,

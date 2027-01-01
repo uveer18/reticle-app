@@ -223,6 +223,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _diagnostics.value = pythonBridge.currentDiagnostics()
     }
 
+    /**
+     * Fetches fresh camera battery % (and stillQuality) when the user opens the α7 II menu while idle.
+     * Strictly idle-only, single non-polling RPC, and discards stale responses on disconnect/reconnect.
+     */
+    fun refreshCameraBatteryIfIdle() {
+        if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        val camera = _form.value.discoveryResult ?: return
+        if (!camera.ok || _form.value.isDiscovering || camera.endpoint.isNullOrBlank()) return
+        val simulated = camera.isSimulated && BuildConfig.ENABLE_DEBUG_SIMULATOR
+        if (!simulated && !connectionManager.isBound()) return
+
+        val expectedDiscGen = discoveryGeneration.get()
+        val expectedConnGen = connectionManager.snapshot.value.generation
+        val localIp = connectionManager.currentLocalIpv4()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val status = pythonBridge.refreshCameraStatus(camera, localIp) ?: return@launch
+            val liveConn = connectionManager.snapshot.value
+            val stillValid = expectedDiscGen == discoveryGeneration.get() &&
+                coordinator.serviceState.value == ForegroundServiceState.STOPPED &&
+                (simulated || (liveConn.state == ConnectionState.BOUND && liveConn.generation == expectedConnGen))
+            if (!stillValid) return@launch
+
+            _form.update { current ->
+                val disc = current.discoveryResult ?: return@update current
+                if (disc.endpoint != camera.endpoint) return@update current
+                current.copy(
+                    discoveryResult = disc.copy(
+                        batteryPercent = status.batteryPercent ?: disc.batteryPercent,
+                        batteryStatus = status.batteryStatus ?: disc.batteryStatus,
+                        stillQuality = status.stillQuality ?: disc.stillQuality,
+                    ),
+                )
+            }
+        }
+    }
+
     // ---- Preferences (theme, accent, motion, haptics only)
 
     fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
@@ -571,7 +608,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Exception) {
                 ShootingControls(error = "Camera did not respond. Refresh to check the current values.")
             }
-            _controls.value = if (current.call()) result else ShootingControls()
+            if (current.call()) {
+                _controls.value = result
+                val updatedQuality = result.stillQuality
+                if (!updatedQuality.isNullOrBlank()) {
+                    _form.update { f ->
+                        f.copy(discoveryResult = f.discoveryResult?.copy(stillQuality = updatedQuality))
+                    }
+                }
+            } else {
+                _controls.value = ShootingControls()
+            }
         }
     }
 

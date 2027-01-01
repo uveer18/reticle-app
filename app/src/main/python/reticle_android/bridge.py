@@ -847,6 +847,8 @@ def discover_and_verify_json(
                     time.sleep(min(DEFAULT_POLICY.rec_mode_settle_interval_s, remaining))
 
         raw_res = link.ensure_raw_capture(enforce=False, timeout=8.0)
+        battery_percent, battery_status, event_quality = _probe_extended_camera_info(link)
+        actual_quality = raw_res.current_quality or snap.still_quality or event_quality
         return json.dumps(
             {
                 "ok": True,
@@ -857,12 +859,122 @@ def discover_and_verify_json(
                 "storageStatus": snap.storage_status,
                 "criticalIntervention": snap.critical_intervention_reason,
                 "rawValidation": raw_res.as_dict(),
+                "stillQuality": actual_quality,
+                "batteryPercent": battery_percent,
+                "batteryStatus": battery_status,
                 "snapshotLatencyMs": round(snap.latency_ms, 1),
                 "isSimulated": link.is_simulated,
             }
         )
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+    finally:
+        guard.close_all()
+
+
+def _probe_extended_camera_info(link: AndroidCameraLink) -> tuple[int | None, str | None, str | None]:
+    """Read optional batteryInfo and stillQuality via a single non-polling getEvent v1.3 call.
+
+    Never fails discovery if the camera firmware does not expose v1.3 or batteryInfo.
+    """
+    battery_percent: int | None = None
+    battery_status: str | None = None
+    still_quality: str | None = None
+    try:
+        camera = link._inner._camera
+        if camera is None:
+            return None, None, None
+        versions = camera.capabilities.supported.get("getEvent", [])
+        ver = "1.3" if "1.3" in versions else ("1.2" if "1.2" in versions else "1.0")
+        ev = camera.rpc.call("getEvent", [False], version=ver, timeout=4.0)
+        if ev.ok and isinstance(ev.result, list):
+            for entry in ev.result:
+                if not isinstance(entry, dict):
+                    continue
+                etype = entry.get("type")
+                if etype == "stillQuality" and entry.get("stillQuality"):
+                    still_quality = str(entry["stillQuality"])
+                elif etype == "batteryInfo":
+                    infos = entry.get("batteryInfo")
+                    if isinstance(infos, list) and infos:
+                        active = next(
+                            (b for b in infos if isinstance(b, dict) and b.get("status") == "active"),
+                            infos[0] if isinstance(infos[0], dict) else None,
+                        )
+                        if active:
+                            num = active.get("levelNumer")
+                            den = active.get("levelDenom")
+                            if isinstance(num, (int, float)) and isinstance(den, (int, float)) and den > 0:
+                                battery_percent = max(0, min(100, round(100.0 * float(num) / float(den))))
+                            add_status = active.get("additionalStatus") or active.get("status")
+                            if add_status:
+                                battery_status = str(add_status)
+        if still_quality is None and "getAvailableStillQuality" in camera.capabilities.available:
+            sq = camera.rpc.call("getAvailableStillQuality", timeout=3.0)
+            if sq.ok and isinstance(sq.result, list) and sq.result and isinstance(sq.result[0], dict):
+                val = sq.result[0].get("stillQuality")
+                if val:
+                    still_quality = str(val)
+    except Exception:  # noqa: BLE001
+        pass
+    return battery_percent, battery_status, still_quality
+
+
+def refresh_battery_json(
+    endpoint: str | None,
+    local_ipv4: str | None,
+    is_simulated: bool = False,
+) -> str:
+    """Single idle-only getEvent probe for fresh batteryInfo and stillQuality when opening camera menu."""
+    if not endpoint:
+        return json.dumps({"ok": False})
+    sim = is_simulated or ("127.0.0.1" in endpoint or "localhost" in endpoint)
+    guard = _SocketPoolGuard(is_simulated=sim, network_bound=True, local_ipv4=local_ipv4)
+    try:
+        link = AndroidCameraLink(endpoint=endpoint, guard=guard)
+        link.connect(endpoint)
+        camera = link._inner._camera
+        if camera is None:
+            return json.dumps({"ok": False})
+        # Probe getEvent v1.3 first, falling back to v1.0 if camera firmware does not accept v1.3.
+        battery_percent: int | None = None
+        battery_status: str | None = None
+        still_quality: str | None = None
+        for ver in ("1.3", "1.0"):
+            ev = camera.rpc.call("getEvent", [False], version=ver, timeout=3.0)
+            if ev.ok and isinstance(ev.result, list):
+                for entry in ev.result:
+                    if not isinstance(entry, dict):
+                        continue
+                    etype = entry.get("type")
+                    if etype == "stillQuality" and entry.get("stillQuality"):
+                        still_quality = str(entry["stillQuality"])
+                    elif etype == "batteryInfo":
+                        infos = entry.get("batteryInfo")
+                        if isinstance(infos, list) and infos:
+                            active = next(
+                                (b for b in infos if isinstance(b, dict) and b.get("status") == "active"),
+                                infos[0] if isinstance(infos[0], dict) else None,
+                            )
+                            if active:
+                                num = active.get("levelNumer")
+                                den = active.get("levelDenom")
+                                if isinstance(num, (int, float)) and isinstance(den, (int, float)) and den > 0:
+                                    battery_percent = max(0, min(100, round(100.0 * float(num) / float(den))))
+                                add_status = active.get("additionalStatus") or active.get("status")
+                                if add_status:
+                                    battery_status = str(add_status)
+                break
+        return json.dumps(
+            {
+                "ok": True,
+                "batteryPercent": battery_percent,
+                "batteryStatus": battery_status,
+                "stillQuality": still_quality,
+            }
+        )
+    except Exception:  # noqa: BLE001
+        return json.dumps({"ok": False})
     finally:
         guard.close_all()
 

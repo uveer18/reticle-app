@@ -46,17 +46,18 @@ class DebugSonySimulator:
         self._lock = threading.Lock()
         self._remaining_40403 = 0
         self._shots = 0
+        self.still_quality = "RAW+JPEG"
         self.settings = {
-            "IsoSpeedRate": ["AUTO", ["AUTO", "100", "200", "400", "800", "1600"]],
-            "ShutterSpeed": ["1/100", ["1/25", "1/50", "1/100", "1/200"]],
+            "ShutterSpeed": ["1/100", ["1/25", "1/50", "1/100", "1/200", "1\"", "30\""]],
             "FNumber": ["4.0", ["2.8", "4.0", "5.6", "8.0"]],
-            "ExposureMode": ["Manual", ["Manual", "Aperture", "Shutter"]],
+            "IsoSpeedRate": ["AUTO", ["AUTO", "100", "200", "400", "800", "1600"]],
             "ExposureCompensation": [0, 6, -6, 1],
-            "FocusMode": ["AF-S", ["AF-S", "MF"]],
+            "ExposureMode": ["Manual", ["Manual", "Aperture", "Shutter"]],
             "WhiteBalance": [
                 {"whiteBalanceMode": "Auto WB", "colorTemperature": -1},
-                [{"whiteBalanceMode": name, "colorTemperatureRange": []} for name in ("Auto WB", "Daylight")],
+                [{"whiteBalanceMode": name, "colorTemperatureRange": []} for name in ("Auto WB", "Daylight", "Cloudy")],
             ],
+            "FocusMode": ["AF-S", ["AF-S", "MF"]],
         }
         self._status = "IDLE"
         self._server: ThreadingHTTPServer | None = None
@@ -117,6 +118,10 @@ class DebugSonySimulator:
                         return {"id": req_id, "error": [1, "Busy"]}
                     if suffix == "WhiteBalance":
                         values[0] = {"whiteBalanceMode": params[0], "colorTemperature": params[2]}
+                    elif isinstance(values[0], dict) and "candidate" in values[0] and isinstance(params[0], dict):
+                        updated = dict(values[0])
+                        updated.update(params[0])
+                        values[0] = updated
                     else:
                         values[0] = params[0]
                 return {"id": req_id, "result": [0]}
@@ -152,6 +157,19 @@ class DebugSonySimulator:
                     {"type": "cameraStatus", "cameraStatus": status},
                     {"type": "shootMode", "currentShootMode": "still"},
                     {"type": "shutterSpeed", "currentShutterSpeed": self.settings["ShutterSpeed"][0]},
+                    {"type": "stillQuality", "stillQuality": self.still_quality},
+                    {
+                        "type": "batteryInfo",
+                        "batteryInfo": [
+                            {
+                                "batteryID": "activeBattery",
+                                "status": "active",
+                                "additionalStatus": "normal",
+                                "levelNumer": 3,
+                                "levelDenom": 4,
+                            }
+                        ],
+                    },
                     [{"type": "storageInformation", "storageID": "Memory Card 1" if storage == "Normal" else storage, "status": storage, "recordTarget": storage == "Normal", "numberOfRecordableImages": 500 if storage == "Normal" else 0}],
                 ],
             }

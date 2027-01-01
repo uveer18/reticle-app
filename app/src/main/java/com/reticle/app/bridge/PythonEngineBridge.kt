@@ -53,14 +53,23 @@ interface BridgeSessionHandle {
 data class ShootingControl(val key: String, val title: String, val value: String, val options: List<String>)
 data class ShootingControls(
     val rows: List<ShootingControl> = emptyList(),
+    val stillQuality: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
+)
+
+data class CameraQuickStatus(
+    val batteryPercent: Int? = null,
+    val batteryStatus: String? = null,
+    val stillQuality: String? = null,
 )
 
 interface PythonEngineBridge {
     fun cameraControls(camera: CameraDiscoveryResult, localIpv4: String?, key: String?, selection: String?,
         current: java.util.concurrent.Callable<Boolean>): ShootingControls =
         ShootingControls(error = "Camera controls unavailable.")
+
+    fun refreshCameraStatus(camera: CameraDiscoveryResult, localIpv4: String?): CameraQuickStatus? = null
 
     fun initializeRuntime(): RuntimeDiagnostics
     fun discoverAndVerify(
@@ -168,7 +177,7 @@ class ChaquopyEngineBridge(
         initializeRuntime()
         val json = JSONObject(Python.getInstance().getModule("reticle_android.camera_settings")
             .callAttr("controls_json", camera.endpoint, localIpv4, camera.isSimulated, camera.udn,
-                current, key, selection).toString())
+                current, key, selection, camera.descriptorLocation).toString())
         val rows = json.optJSONArray("controls")
         val controls = List(rows?.length() ?: 0) { i ->
             val row = requireNotNull(rows).getJSONObject(i)
@@ -176,7 +185,46 @@ class ChaquopyEngineBridge(
             ShootingControl(row.getString("key"), row.getString("title"), row.getString("value"),
                 List(values.length()) { values.getString(it) })
         }
-        return ShootingControls(controls, error = if (json.isNull("error")) null else json.getString("error"))
+        val quality = if (json.has("stillQuality") && !json.isNull("stillQuality")) {
+            json.optString("stillQuality").ifBlank { null }
+        } else {
+            null
+        }
+        return ShootingControls(
+            rows = controls,
+            stillQuality = quality,
+            error = if (json.isNull("error")) null else json.getString("error"),
+        )
+    }
+
+    override fun refreshCameraStatus(camera: CameraDiscoveryResult, localIpv4: String?): CameraQuickStatus? {
+        val ep = camera.endpoint ?: return null
+        initializeRuntime()
+        return try {
+            val raw = Python.getInstance().getModule(BRIDGE_MODULE)
+                .callAttr("refresh_battery_json", ep, localIpv4, camera.isSimulated).toString()
+            val obj = JSONObject(raw)
+            if (!obj.optBoolean("ok", false)) return null
+            CameraQuickStatus(
+                batteryPercent = if (obj.has("batteryPercent") && !obj.isNull("batteryPercent")) {
+                    obj.optInt("batteryPercent")
+                } else {
+                    null
+                },
+                batteryStatus = if (obj.has("batteryStatus") && !obj.isNull("batteryStatus")) {
+                    obj.optString("batteryStatus").ifBlank { null }
+                } else {
+                    null
+                },
+                stillQuality = if (obj.has("stillQuality") && !obj.isNull("stillQuality")) {
+                    obj.optString("stillQuality").ifBlank { null }
+                } else {
+                    null
+                },
+            )
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     override fun startSession(
