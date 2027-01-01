@@ -310,11 +310,18 @@ fun ReticleNavHost(
     val isNetworkInterrupted = !simConnected && state.connectionSnapshot.state == ConnectionState.LOST
     val isCameraReady = isBound && state.form.discoveryResult?.ok == true && state.form.discoveryResult.readyForCapture
 
-    // Close camera menu automatically if disconnected; refresh battery % every time menu opens while connected.
-    LaunchedEffect(cameraMenuOpen, isBound) {
-        if (!isBound && cameraMenuOpen) {
+    // Close camera menu only when an active connection drops (bound -> unbound).
+    var wasBound by remember { mutableStateOf(isBound) }
+    LaunchedEffect(isBound) {
+        if (wasBound && !isBound) {
             cameraMenuOpen = false
-        } else if (cameraMenuOpen && isBound) {
+        }
+        wasBound = isBound
+    }
+
+    // Refresh battery % every time the connected camera menu opens.
+    LaunchedEffect(cameraMenuOpen, isBound) {
+        if (cameraMenuOpen && isBound) {
             onRefreshCameraBattery()
         }
     }

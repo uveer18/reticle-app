@@ -782,6 +782,105 @@ class SessionUiBehaviorTest {
         composeRule.onNodeWithText("Discard session").assertIsDisplayed()
     }
 
+    @Test
+    fun offlineMenuOpensWhenDisconnectedAndBatteryRefreshesWhenConnected() {
+        var batteryRefreshCount by mutableIntStateOf(0)
+        var routeState by mutableStateOf(
+            ReticleRouteUiState(
+                form = PrototypeFormState(hasCompletedOpening = true),
+                serviceState = ForegroundServiceState.STOPPED,
+                sessionSnapshot = SessionSnapshot(),
+                connectionSnapshot = ConnectionSnapshot(state = ConnectionState.DISCONNECTED),
+                notificationStatus = NotificationDeliveryStatus(),
+                qrAvailability = QrScannerAvailability.READY,
+                preferences = AppearancePreferences(themeMode = ThemeMode.LIGHT, motionEnabled = false),
+                diagnostics = RuntimeDiagnostics(),
+                diagnosticEntries = emptyList(),
+                interruptedSession = null,
+                notificationPermissionPermanentlyDenied = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ReticleTheme(preferences = routeState.preferences) {
+                ReticleNavHost(
+                    state = routeState,
+                    onUiInCaptureFlowChange = {},
+                    onOpeningFinished = {},
+                    onSsidChange = {},
+                    onPasswordChange = {},
+                    onClearManualPassword = {},
+                    onConnectManual = { false },
+                    onLaunchQrScanner = {},
+                    onCancelConnecting = {},
+                    onRetryLastConnection = { false },
+                    onDisconnectCamera = {},
+                    onToggleRawConfirmed = {},
+                    onSelectMode = { _, _ -> },
+                    onFramesCommitted = {},
+                    onIntervalTenthsCommitted = {},
+                    onStartCapture = {},
+                    onStopCapture = {},
+                    onResetFinished = {},
+                    onTriggerManualImmediateShot = {},
+                    onAuthorizeReconnect = {},
+                    onAuthorizeTerminate = {},
+                    onSelectTheme = {},
+                    onSelectAccentMode = {},
+                    onApplyCustomAccent = {},
+                    onToggleMotion = {},
+                    onToggleHaptics = {},
+                    onToggleDebugSimulator = {},
+                    onRefreshDiagnostics = {},
+                    onRequestNotificationPermission = {},
+                    onOpenAppSettings = {},
+                    onRefreshCameraBattery = { batteryRefreshCount++ },
+                )
+            }
+        }
+
+        // Offline: tapping Offline chip must open the offline pairing menu and keep it open.
+        composeRule.onNodeWithContentDescription("Offline, tap to connect camera").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Scan QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect manually").assertIsDisplayed()
+        assertEquals(0, batteryRefreshCount)
+
+        // Close offline menu, transition to connected, then open camera menu -> refreshes battery %.
+        composeRule.onNodeWithContentDescription("Close camera menu").performClick()
+        composeRule.waitForIdle()
+        routeState = routeState.copy(
+            connectionSnapshot = ConnectionSnapshot(
+                state = ConnectionState.BOUND,
+                ssid = "DIRECT-fEE0:ILCE-7M2",
+            ),
+            form = routeState.form.copy(
+                discoveryResult = CameraDiscoveryResult(
+                    ok = true,
+                    endpoint = "http://192.168.122.1:8080/sony/camera",
+                    modelName = "ILCE-7M2",
+                    udn = "uuid:CAM-OFFLINE-TEST",
+                    cameraStatus = "IDLE",
+                    readyForCapture = true,
+                    batteryPercent = 80,
+                ),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Camera menu α7 II").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, batteryRefreshCount)
+        composeRule.onNodeWithText("80%").assertIsDisplayed()
+
+        // Disconnecting while menu is open closes the connected menu automatically.
+        routeState = routeState.copy(
+            connectionSnapshot = ConnectionSnapshot(state = ConnectionState.DISCONNECTED),
+            form = routeState.form.copy(discoveryResult = null),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("80%").assertDoesNotExist()
+    }
+
     private fun waitUntil(timeoutMs: Long = 3_000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!predicate() && System.currentTimeMillis() < deadline) {
