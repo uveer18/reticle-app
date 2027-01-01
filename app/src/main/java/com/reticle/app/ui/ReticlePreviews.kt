@@ -508,7 +508,6 @@ fun Preview25Settings() {
             onToggleMotion = {},
             onToggleHaptics = {},
             onBack = {},
-            showDebugFooter = false,
         )
     }
 }

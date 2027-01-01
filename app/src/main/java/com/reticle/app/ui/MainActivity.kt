@@ -5,7 +5,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.app.UiModeManager
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.toArgb
+import com.reticle.app.model.ThemeMode
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +22,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reticle.app.notification.SessionNotificationController
@@ -57,8 +61,19 @@ class MainActivity : ComponentActivity() {
             val notifStatus by viewModel.notificationStatus.collectAsStateWithLifecycle()
 
             ReticleTheme(preferences = preferences) {
-                val isDark = LocalReticleColors.current.isDark
-                SideEffect {
+                val palette = LocalReticleColors.current
+                // Match Android's next cold-start splash to the saved app theme.
+                LaunchedEffect(preferences.themeMode) {
+                    val mode = when (preferences.themeMode) {
+                        ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+                        ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                        ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+                    }
+                    getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode)
+                }
+                LaunchedEffect(palette.isDark) {
+                    window.setBackgroundDrawable(ColorDrawable(palette.background.toArgb()))
+                    val isDark = palette.isDark
                     val barStyle = if (isDark) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
                     } else {

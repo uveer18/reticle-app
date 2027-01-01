@@ -19,7 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import com.reticle.app.ui.components.glassFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -53,6 +53,8 @@ fun OpeningOverlay(
     LaunchedEffect(staticPreview, motionEnabled) {
         if (staticPreview) return@LaunchedEffect
         if (!motionEnabled) {
+            reveal.snapTo(1f)
+            delay(1920L)
             onFinished()
             return@LaunchedEffect
         }
@@ -96,7 +98,7 @@ fun OpeningOverlay(
                 scaleX = curScale
                 scaleY = curScale
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-            },
+            }.glassFilter((8f * (1f - reveal.value)).dp).padding(end = 20.dp),
         ) {
             ReticleLogoLockup(
                 markSize = 36.dp,
@@ -112,7 +114,7 @@ fun OpeningOverlay(
                     .align(Alignment.Center)
                     .padding(top = 74.dp, start = 32.dp, end = 32.dp)
                     .graphicsLayer { alpha = reveal.value * copyAlpha.value }
-                    .then(if (blurDp > 0.1.dp) Modifier.blur(blurDp) else Modifier),
+                    .then(if (blurDp > 0.1.dp) Modifier.glassFilter(blurDp) else Modifier),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(

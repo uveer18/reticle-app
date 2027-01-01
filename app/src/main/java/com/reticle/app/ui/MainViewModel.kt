@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.reticle.app.BuildConfig
 import com.reticle.app.ReticleApplication
 import com.reticle.app.bridge.BridgeNetworkHooks
+import com.reticle.app.bridge.ShootingControls
 import com.reticle.app.diagnostics.DiagnosticEntry
 import com.reticle.app.model.AccentMode
 import com.reticle.app.model.AppearancePreferences
@@ -77,6 +78,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ReticleApplication
     private val connectionManager = app.connectionManager
     private val pythonBridge = app.pythonBridge
+    val history = app.history.entries
     private val coordinator = app.sessionCoordinator
     private val notificationController = app.notificationController
     private val qrScanner = app.qrScannerCoordinator
@@ -98,7 +100,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _diagnostics = MutableStateFlow(RuntimeDiagnostics())
     val diagnostics: StateFlow<RuntimeDiagnostics> = _diagnostics.asStateFlow()
 
-    private val _form = MutableStateFlow(PrototypeFormState())
+    private val _form = MutableStateFlow(PrototypeFormState(autoRefillImmediate = preferences.value.autoQueue))
     val form: StateFlow<PrototypeFormState> = _form.asStateFlow()
 
     // In-memory only for connection-only Retry on 07; never persisted or logged.
@@ -227,6 +229,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAccentMode(mode: AccentMode) = preferencesRepository.setAccentMode(mode)
     fun setCustomAccentArgb(argb: Int) = preferencesRepository.setCustomAccentArgb(argb)
     fun setMotionEnabled(enabled: Boolean) = preferencesRepository.setMotionEnabled(enabled)
+    fun setKeepDetails(enabled: Boolean) = preferencesRepository.setKeepDetails(enabled)
     fun setHapticsEnabled(enabled: Boolean) = preferencesRepository.setHapticsEnabled(enabled)
 
     // ---- Form actions (preserved + Phase 3C wheel/mode helpers)
@@ -243,6 +246,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectCaptureMode(mode: CaptureMode, autoRefillImmediate: Boolean) {
         if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) return
+        preferencesRepository.setAutoQueue(autoRefillImmediate)
         _form.update {
             it.copy(
                 mode = mode,
@@ -540,7 +544,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Session commands (delegated to Foreground Service)
 
+    private val _controls = MutableStateFlow(ShootingControls())
+    val controls = _controls.asStateFlow()
+
+    // Initiated only by the user's Load, Refresh or Apply gesture. The Python bridge
+    // calls the guard before every RPC, including the final setting change.
+    fun requestControls(key: String?, selection: String?) {
+        val camera = form.value.discoveryResult ?: return
+        val connection = connectionSnapshot.value
+        val epoch = discoveryGeneration.get()
+        val current = java.util.concurrent.Callable {
+            val live = connectionSnapshot.value
+            serviceState.value == ForegroundServiceState.STOPPED && epoch == discoveryGeneration.get() &&
+                form.value.discoveryResult == camera && !form.value.isDiscovering &&
+                (if (camera.isSimulated) BuildConfig.ENABLE_DEBUG_SIMULATOR && form.value.useDebugSimulator
+                else live.state == ConnectionState.BOUND && connection.generation == live.generation &&
+                    live.localIpv4 != null && live.localIpv4 == connection.localIpv4)
+        }
+        if (_controls.value.busy || !camera.ok || !camera.readyForCapture ||
+            camera.endpoint.isNullOrBlank() || !current.call()) return
+        if (key != null && _controls.value.rows.none { it.key == key && selection in it.options }) return
+        _controls.value = ShootingControls(busy = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = try {
+                pythonBridge.cameraControls(camera, connection.localIpv4, key, selection, current)
+            } catch (_: Exception) {
+                ShootingControls(error = "Camera did not respond. Refresh to check the current values.")
+            }
+            _controls.value = if (current.call()) result else ShootingControls()
+        }
+    }
+
     fun startCaptureSession() {
+        if (_controls.value.busy) return
         // Revalidate single active session at owner (double-tap protection).
         if (coordinator.serviceState.value != ForegroundServiceState.STOPPED) {
             diagnosticLog.info(TAG, "Ignored duplicate Start while service is ${coordinator.serviceState.value}")

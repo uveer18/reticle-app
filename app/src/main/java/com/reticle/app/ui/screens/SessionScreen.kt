@@ -25,11 +25,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -71,6 +72,7 @@ import com.reticle.app.model.SessionSnapshot
 import com.reticle.app.ui.components.ControlFocus
 import com.reticle.app.ui.components.DialPhaseMath
 import com.reticle.app.ui.components.FocusOutline
+import com.reticle.app.ui.components.glassFilter
 import com.reticle.app.ui.components.LocalControlFocus
 import com.reticle.app.ui.components.MechanicalWheel
 import com.reticle.app.ui.components.ProgressDial
@@ -114,6 +116,7 @@ data class SessionScreenUiState(
     val settingsOpen: Boolean = false,
     val cameraMenuOpen: Boolean = false,
     val detailsExpanded: Boolean = false,
+    val debugExpanded: Boolean = false,
     val hideHeaderLogoForOpening: Boolean = false,
     val previewActiveWheelId: String? = null,
     val previewDialPhaseOverride: Float? = null,
@@ -212,6 +215,11 @@ fun SessionScreen(
     onAuthorizeTerminate: () -> Unit,
     modifier: Modifier = Modifier,
     nowProvider: (() -> Long)? = null,
+    offlineMenu: @Composable () -> Unit = {},
+    cameraControls: @Composable () -> Unit = {},
+    debugPanel: @Composable () -> Unit = {},
+    onDetailLevel: ((Int) -> Unit)? = null,
+    controlsBusy: Boolean = false,
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
@@ -221,6 +229,7 @@ fun SessionScreen(
     var previewEpoch by remember { mutableIntStateOf(0) }
     var framesMoving by remember { mutableStateOf(false) }
     var intervalMoving by remember { mutableStateOf(false) }
+    var editorOpen by remember { mutableStateOf(false) }
     val anyWheelUnsettled = framesMoving || intervalMoving
 
     val now = nowProvider ?: android.os.SystemClock::elapsedRealtime
@@ -232,8 +241,9 @@ fun SessionScreen(
     val needsRaw = state.editsEnabled && state.isConnected && state.isCameraReady && !state.rawConfirmed
     val focus = remember { ControlFocus() }
     CompositionLocalProvider(LocalControlFocus provides focus) {
-        BoxWithConstraints(modifier.fillMaxSize().background(colors.background)
-            .statusBarsPadding().navigationBarsPadding()) {
+        BoxWithConstraints(modifier.fillMaxSize().glassFilter(if (editorOpen) 5.dp else 0.dp).background(colors.background)
+            .padding(WindowInsets.statusBars.asPaddingValues())
+            .padding(WindowInsets.navigationBars.asPaddingValues())) {
             val compact = maxHeight < 570.dp
             val deckHeight = if (compact) 120.dp else 144.dp
             val diameter = minOf(124.dp, (maxWidth - 28.dp) * (1.3f / 3.3f) - 12.dp, deckHeight - 12.dp)
@@ -243,7 +253,7 @@ fun SessionScreen(
             val landscape = maxHeight < 440.dp
             val panel = Modifier.fillMaxSize().padding(bottom = if (compact) 0.dp else bottom)
             val backdrop = rememberGraphicsLayer()
-            val menuVisible = state.cameraMenuOpen && state.isConnected
+            val menuVisible = state.cameraMenuOpen
             val surface = if (menuVisible) panel.clearAndSetSemantics { }.drawWithContent {
                 backdrop.record { this@drawWithContent.drawContent() }
                 drawLayer(backdrop)
@@ -283,11 +293,23 @@ fun SessionScreen(
                                 Modifier.height(180.dp) else Modifier.weight(1f),
                         )
                     }
-                    DetailsHandle(expanded, onToggleDetails)
+                    val level = if (state.debugExpanded) 2 else if (expanded) 1 else 0
+                    DetailsHandle(level) { next ->
+                        if (onDetailLevel != null) onDetailLevel(next) else onToggleDetails(next > 0)
+                    }
                     AnimatedVisibility(expanded,
                         enter = expandVertically(tween(if (motionEnabled) 220 else 0)) + fadeIn(tween(if (motionEnabled) 220 else 0)),
                         exit = shrinkVertically(tween(if (motionEnabled) 220 else 0)) + fadeOut(tween(if (motionEnabled) 180 else 0))) {
-                        SessionMetrics(state)
+                        Column(Modifier.heightIn(max = 330.dp)
+                            .verticalScroll(rememberScrollState())) {
+                            SessionMetrics(state)
+                            val duration = if (motionEnabled) 220 else 0
+                            AnimatedVisibility(
+                                visible = state.debugExpanded,
+                                enter = expandVertically(tween(duration), expandFrom = Alignment.Top) + fadeIn(tween(duration)),
+                                exit = shrinkVertically(tween(duration), shrinkTowards = Alignment.Top) + fadeOut(tween(duration)),
+                            ) { Column(Modifier.padding(horizontal = 20.dp)) { debugPanel() } }
+                        }
                     }
                     if (state.editsEnabled) {
                         Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(48.dp)) {
@@ -340,6 +362,7 @@ fun SessionScreen(
                             },
                             onMovingChange = { moving -> framesMoving = moving },
                             onCommitIndex = onFramesCommitted,
+                            onEditorVisibilityChange = { editorOpen = it },
                             parseExactInput = { raw ->
                                 raw.trim().toIntOrNull()?.takeIf { it in WheelSpecs.MIN_FRAMES..WheelSpecs.MAX_FRAMES }
                             },
@@ -369,6 +392,7 @@ fun SessionScreen(
                                 },
                                 onMovingChange = { moving -> intervalMoving = moving },
                                 onCommitIndex = onIntervalTenthsCommitted,
+                                onEditorVisibilityChange = { editorOpen = it },
                                 parseExactInput = WheelSpecs::parseIntervalTenths,
                                 forcePreviewVisibleForScreenshot = state.previewActiveWheelId == "interval",
                             )
@@ -378,7 +402,7 @@ fun SessionScreen(
 
                     val primaryEnabled = when (state.primaryAction) {
                         PrimaryActionKind.WAIT -> false
-                        PrimaryActionKind.START -> !anyWheelUnsettled && state.isCameraReady
+                        PrimaryActionKind.START -> !anyWheelUnsettled && state.isCameraReady && !controlsBusy
                         else -> true
                     }
 
@@ -415,7 +439,7 @@ fun SessionScreen(
             }
             CameraPopoverOverlay(
                 state, backdrop, onOpenPairing, onToggleCameraMenu, onDismissCameraMenu,
-                onToggleRawConfirmed, onDisconnectCamera,
+                onToggleRawConfirmed, onDisconnectCamera, offlineMenu, cameraControls, controlsBusy,
             )
             FocusOutline(focus)
         }
@@ -423,7 +447,7 @@ fun SessionScreen(
 }
 
 @Composable
-private fun DetailsHandle(expanded: Boolean, toggle: (Boolean) -> Unit) {
+private fun DetailsHandle(level: Int, toggle: (Int) -> Unit) {
     val colors = LocalReticleColors.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -431,15 +455,19 @@ private fun DetailsHandle(expanded: Boolean, toggle: (Boolean) -> Unit) {
     val progress by animateFloatAsState(if (pressed || hover) 1f else 0f,
         tween(if (LocalMotionEnabled.current) 250 else 0), label = "Details grip")
     Box(Modifier.fillMaxWidth().height(48.dp)
-        .clickable(interactionSource = interaction, indication = null) { toggle(!expanded) }
-        .pointerInput(expanded) {
+        .clickable(interactionSource = interaction, indication = null) { toggle((level + 1) % 3) }
+        .pointerInput(level) {
             var distance = 0f
             detectVerticalDragGestures(
                 onDragStart = { distance = 0f },
                 onVerticalDrag = { change, dy -> change.consume(); distance += dy },
-                onDragEnd = { if (kotlin.math.abs(distance) > 15.dp.toPx()) toggle(distance < 0) },
+                onDragEnd = { if (kotlin.math.abs(distance) > 15.dp.toPx()) toggle((level + if (distance < 0) 1 else -1).coerceIn(0, 2)) },
             )
-        }.semantics { contentDescription = if (expanded) "Collapse session details" else "Expand session details" },
+        }.semantics { contentDescription = when (level) {
+                0 -> "Expand session details"
+                1 -> "Show debug details"
+                else -> "Collapse session details"
+            } },
         contentAlignment = Alignment.Center) {
         Box(Modifier.graphicsLayer { translationY = 3.dp.toPx() }.width((48 + 20 * progress).dp).height(4.dp)
             .background(colors.ink.copy(alpha = .25f + .45f * progress), CircleShape))
@@ -490,7 +518,7 @@ private fun LiveMetrics(state: SessionScreenUiState, deadline: Long?, now: () ->
     }
     Column(modifier) {
         Row(Modifier.weight(1f)) {
-            ValueCell("Elapsed", formatMmSs(session.elapsedSeconds), Modifier.weight(1f))
+            ElapsedCell(session, now, Modifier.weight(1f))
             ValueCell("Est. left", session.estimatedRemainingSeconds?.takeUnless { state.isTerminalVisible }
                 ?.let(::formatMmSs) ?: "—", Modifier.weight(1f))
         }
@@ -499,6 +527,26 @@ private fun LiveMetrics(state: SessionScreenUiState, deadline: Long?, now: () ->
             ValueCell("Left", (state.dialTarget - state.dialFinalized).coerceAtLeast(0).toString(), Modifier.weight(1f))
         }
     }
+}
+
+@Composable
+private fun ElapsedCell(session: SessionSnapshot, now: () -> Long, modifier: Modifier) {
+    val start = session.startedElapsedMs
+    if (start == null || session.isTerminal) {
+        ValueCell("Elapsed", formatMmSs(kotlin.math.floor(session.elapsedSeconds)), modifier)
+        return
+    }
+    var seconds by remember(session.sessionId, start) {
+        mutableStateOf((now() - start).coerceAtLeast(0L) / 1000L)
+    }
+    LaunchedEffect(session.sessionId, start) {
+        while (true) {
+            val elapsed = (now() - start).coerceAtLeast(0L)
+            seconds = elapsed / 1000L
+            delay(1000L - elapsed % 1000L)
+        }
+    }
+    ValueCell("Elapsed", formatMmSs(seconds.toDouble()), modifier)
 }
 
 @Composable

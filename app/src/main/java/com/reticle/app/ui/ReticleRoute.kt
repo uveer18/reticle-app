@@ -48,11 +48,21 @@ import com.reticle.app.ui.screens.InterruptedSessionScreen
 import com.reticle.app.ui.screens.ManualWifiScreen
 import com.reticle.app.ui.screens.OpeningOverlay
 import com.reticle.app.ui.screens.PairCameraScreen
+import com.reticle.app.ui.screens.OfflineMenu
+import com.reticle.app.ui.screens.ShootingScreen
+import com.reticle.app.bridge.ShootingControls
+import com.reticle.app.ui.screens.DiagnosticsScreen
+import com.reticle.app.ui.screens.SettingLine
+import com.reticle.app.ui.screens.SectionCaption
+import androidx.compose.foundation.background
+import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.screens.PermissionNeededScreen
 import com.reticle.app.ui.screens.ResumeChecksScreen
 import com.reticle.app.ui.screens.ScanQrScreen
 import com.reticle.app.ui.screens.SessionScreen
 import com.reticle.app.ui.screens.SessionScreenUiState
+import com.reticle.app.ui.screens.HistoryScreen
+import com.reticle.app.service.HistoryEntry
 import com.reticle.app.ui.screens.SettingsScreen
 import com.reticle.app.ui.theme.LocalMotionEnabled
 
@@ -72,6 +82,9 @@ sealed interface ReticleDestination {
     data object RecoverySummary : ReticleDestination
     data object RecoveryChecks : ReticleDestination
     data object RecoveryDiscard : ReticleDestination
+    data object Diagnostics : ReticleDestination
+    data object Shooting : ReticleDestination
+    data object History : ReticleDestination
     data object Settings : ReticleDestination
     data object Appearance : ReticleDestination
     data object CustomAccent : ReticleDestination
@@ -108,6 +121,8 @@ fun ReticleRoute(
     modifier: Modifier = Modifier,
 ) {
     val form by viewModel.form.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    val controls by viewModel.controls.collectAsStateWithLifecycle()
     val serviceState by viewModel.serviceState.collectAsStateWithLifecycle()
     val sessionSnapshot by viewModel.sessionSnapshot.collectAsStateWithLifecycle()
     val connectionSnapshot by viewModel.connectionSnapshot.collectAsStateWithLifecycle()
@@ -158,6 +173,10 @@ fun ReticleRoute(
         onSelectAccentMode = viewModel::setAccentMode,
         onApplyCustomAccent = viewModel::setCustomAccentArgb,
         onToggleMotion = viewModel::setMotionEnabled,
+        onKeepDetails = viewModel::setKeepDetails,
+        controls = controls,
+        history = history,
+        onControls = viewModel::requestControls,
         onToggleHaptics = viewModel::setHapticsEnabled,
         onToggleDebugSimulator = viewModel::toggleDebugSimulator,
         onRefreshDiagnostics = viewModel::refreshDiagnostics,
@@ -203,6 +222,10 @@ fun ReticleNavHost(
     onRequestNotificationPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onKeepDetails: (Boolean) -> Unit = {},
+    history: List<HistoryEntry> = emptyList(),
+    controls: ShootingControls = ShootingControls(),
+    onControls: (String?, String?) -> Unit = { _, _ -> },
     initialDestination: ReticleDestination? = null,
     nowProvider: (() -> Long)? = null,
 ) {
@@ -224,7 +247,14 @@ fun ReticleNavHost(
     var cameraMenuOpen by remember { mutableStateOf(false) }
     val terminal = state.serviceState == ForegroundServiceState.STOPPED &&
         state.sessionSnapshot.isTerminal && state.sessionSnapshot.sessionId.isNotEmpty()
-    var detailsExpanded by remember(terminal) { mutableStateOf(terminal) }
+    var detailLevel by remember(terminal, state.preferences.keepDetailsExpanded) {
+        mutableStateOf(if (terminal || state.preferences.keepDetailsExpanded) 1 else 0)
+    }
+    var replay by remember { mutableStateOf(false) }
+    fun closeMenu() {
+        cameraMenuOpen = false
+        onClearManualPassword()
+    }
 
     val currentDestination = backStack.last()
 
@@ -301,7 +331,7 @@ fun ReticleNavHost(
     }
 
     // Opening overlay (`01 · Opening`): cold launch only; skipped on warm returns, active session, recovery, or reduced motion.
-    val showOpening = currentDestination == ReticleDestination.Session &&
+    val showOpening = replay || currentDestination == ReticleDestination.Session &&
         !state.form.hasCompletedOpening &&
         state.serviceState == ForegroundServiceState.STOPPED &&
         state.interruptedSession == null &&
@@ -314,10 +344,11 @@ fun ReticleNavHost(
     }
 
     // System Back dismisses topmost local surface first, then pops destination stack.
-    BackHandler(enabled = cameraMenuOpen || (currentDestination == ReticleDestination.Session && detailsExpanded) || backStack.size > 1) {
+    BackHandler(enabled = replay || cameraMenuOpen || (currentDestination == ReticleDestination.Session && detailLevel > 0) || backStack.size > 1) {
         when {
-            cameraMenuOpen -> cameraMenuOpen = false
-            currentDestination == ReticleDestination.Session && detailsExpanded -> detailsExpanded = false
+            replay -> replay = false
+            cameraMenuOpen -> closeMenu()
+            currentDestination == ReticleDestination.Session && detailLevel > 0 -> detailLevel--
             currentDestination == ReticleDestination.Connecting -> {
                 onCancelConnecting()
                 pop()
@@ -363,14 +394,16 @@ fun ReticleNavHost(
         serviceState = state.serviceState,
         session = state.sessionSnapshot,
         settingsOpen = currentDestination == ReticleDestination.Settings ||
+            currentDestination == ReticleDestination.History ||
             currentDestination == ReticleDestination.Appearance ||
             currentDestination == ReticleDestination.CustomAccent,
         cameraMenuOpen = cameraMenuOpen,
-        detailsExpanded = detailsExpanded,
+        detailsExpanded = detailLevel > 0,
+        debugExpanded = detailLevel == 2,
         hideHeaderLogoForOpening = showOpening,
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(LocalReticleColors.current.background)) {
         AnimatedContent(
             targetState = currentDestination,
             transitionSpec = {
@@ -403,9 +436,38 @@ fun ReticleNavHost(
                 ReticleDestination.Session -> {
                     SessionScreen(
                         state = sessionUiState,
-                        onOpenPairing = { push(ReticleDestination.PairCamera) },
+                        onOpenPairing = { cameraMenuOpen = true },
                         onToggleCameraMenu = { cameraMenuOpen = !cameraMenuOpen },
-                        onDismissCameraMenu = { cameraMenuOpen = false },
+                        onDismissCameraMenu = ::closeMenu,
+                        controlsBusy = controls.busy,
+                        cameraControls = {
+                            SettingLine("Shooting controls", "›", {
+                                closeMenu()
+                                push(ReticleDestination.Shooting)
+                                onControls(null, null)
+                            }, enabled = isCameraReady && !sessionUiState.isSessionActive && cameraMenuOpen && !controls.busy)
+                        },
+                        offlineMenu = {
+                            OfflineMenu(state.form, onScan = {
+                                onLaunchQrScanner {
+                                    closeMenu()
+                                    push(ReticleDestination.Connecting)
+                                }
+                            }, onSsidChange, onPasswordChange, onClearManualPassword) {
+                                if (onConnectManual()) {
+                                    closeMenu()
+                                    push(ReticleDestination.Connecting)
+                                }
+                            }
+                        },
+                        debugPanel = {
+                            SectionCaption("Debug")
+                            SettingLine("Engine", state.sessionSnapshot.engineState)
+                            SettingLine("Diagnostics", "›", {
+                                onRefreshDiagnostics()
+                                push(ReticleDestination.Diagnostics)
+                            })
+                        },
                         onToggleRawConfirmed = onToggleRawConfirmed,
                         onDisconnectCamera = {
                             cameraMenuOpen = false
@@ -415,7 +477,8 @@ fun ReticleNavHost(
                             cameraMenuOpen = false
                             push(ReticleDestination.Settings)
                         },
-                        onToggleDetails = { expanded -> detailsExpanded = expanded },
+                        onToggleDetails = { expanded -> detailLevel = if (expanded) 1 else 0 },
+                        onDetailLevel = { detailLevel = it },
                         onSelectMode = onSelectMode,
                         onFramesCommitted = onFramesCommitted,
                         onIntervalTenthsCommitted = onIntervalTenthsCommitted,
@@ -554,7 +617,8 @@ fun ReticleNavHost(
                         },
                         onPairCamera = {
                             lastNavigationWasForward = false
-                            backStack = listOf(ReticleDestination.Session, ReticleDestination.PairCamera)
+                            backStack = listOf(ReticleDestination.Session)
+                            cameraMenuOpen = true
                         },
                         onBack = { popToSession() },
                     )
@@ -624,25 +688,32 @@ fun ReticleNavHost(
                     }
                 }
 
+                ReticleDestination.Shooting -> ShootingScreen(
+                    controls, isCameraReady && !sessionUiState.isSessionActive, onControls, ::pop, sessionUiState.modelName,
+                )
+                ReticleDestination.History -> HistoryScreen(history) { pop() }
                 ReticleDestination.Settings -> {
                     SettingsScreen(
                         preferences = state.preferences,
+                        onHistory = { push(ReticleDestination.History) },
                         onOpenAppearance = { push(ReticleDestination.Appearance) },
                         onToggleMotion = onToggleMotion,
                         onToggleHaptics = onToggleHaptics,
                         onBack = { pop() },
-                        diagnostics = state.diagnostics,
-                        notificationStatus = state.notificationStatus,
-                        diagnosticEntries = state.diagnosticEntries,
-                        debugSimulatorEnabled = state.form.useDebugSimulator,
+                        autoQueue = state.form.autoRefillImmediate,
                         sessionActive = state.serviceState != ForegroundServiceState.STOPPED,
-                        onToggleDebugSimulator = onToggleDebugSimulator,
-                        onRefreshDiagnostics = onRefreshDiagnostics,
-                        onRequestNotificationPermission = {
-                            push(ReticleDestination.PermissionNeeded(PermissionPromptKind.NOTIFICATIONS))
-                        },
+                        onQueue = { onSelectMode(state.form.mode, it) },
+                        onKeep = onKeepDetails,
+                        onAccent = onSelectAccentMode,
+                        onCustom = { push(ReticleDestination.CustomAccent) },
+                        onReplay = { popToSession(); replay = true },
+                        onDiagnostics = { onRefreshDiagnostics(); push(ReticleDestination.Diagnostics) },
                     )
                 }
+                ReticleDestination.Diagnostics -> DiagnosticsScreen(
+                    state, cameraReadinessLabel, { pop() }, onRefreshDiagnostics, onToggleDebugSimulator,
+                    requestPermission = { push(ReticleDestination.PermissionNeeded(PermissionPromptKind.NOTIFICATIONS)) },
+                )
 
                 ReticleDestination.Appearance -> {
                     AppearanceScreen(
@@ -670,7 +741,7 @@ fun ReticleNavHost(
         // Cold-launch opening animation overlay (`01 · Opening`)
         if (showOpening) {
             OpeningOverlay(
-                onFinished = onOpeningFinished,
+                onFinished = { replay = false; onOpeningFinished() },
             )
         }
     }

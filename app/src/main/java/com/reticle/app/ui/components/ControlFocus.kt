@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,16 +68,19 @@ internal fun Modifier.controlFocus() = composed {
 internal fun FocusOutline(focus: ControlFocus) {
     val rect = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
     val alpha = remember { Animatable(0f) }
+    val clarity = remember { Animatable(0f) }
     val motion = LocalMotionEnabled.current
     val visible = focus.owner != null
     LaunchedEffect(visible, focus.bounds, motion) {
         if (visible) {
             if (alpha.value == 0f) rect.snapTo(focus.bounds)
-            launch { alpha.animateTo(1f, tween(if (motion) 230 else 0)) }
+            launch { alpha.animateTo(1f, tween(if (motion) 230 else 0, easing = CssEase)) }
+            launch { clarity.animateTo(1f, tween(if (motion) 280 else 0, easing = CssEase)) }
             rect.animateTo(focus.bounds, tween(if (motion) 340 else 0, easing = CubicBezierEasing(.22f,.8f,.2f,1f)))
         } else {
             if (motion) delay(160)
-            alpha.animateTo(0f, tween(if (motion) 230 else 0))
+            launch { clarity.animateTo(0f, tween(if (motion) 280 else 0, easing = CssEase)) }
+            alpha.animateTo(0f, tween(if (motion) 230 else 0, easing = CssEase))
         }
     }
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
@@ -87,7 +89,7 @@ internal fun FocusOutline(focus: ControlFocus) {
             val r = rect.value
             Box(Modifier.offset { IntOffset((r.left-origin.x).roundToInt(), (r.top-origin.y).roundToInt()) }
                 .size(r.width.toDp(), r.height.toDp()).graphicsLayer { this.alpha = alpha.value }
-                .blur((6 * (1 - alpha.value)).dp)
+                .glassFilter((6 * (1 - clarity.value)).dp)
                 .border(1.dp, LocalReticleColors.current.ink.copy(.15f), RoundedCornerShape(16.dp)))
         }
     }

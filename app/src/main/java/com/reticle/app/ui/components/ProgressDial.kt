@@ -32,7 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,7 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -170,47 +175,38 @@ fun ProgressDial(
     BoxWithConstraints(modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
         val gap = if (maxHeight < 310.dp) 8.dp else 22.dp
         val face = minOf(diameter, maxWidth * .76f, maxHeight - gap - 28.dp).coerceAtLeast(0.dp)
-        val offset = if (face > 0.dp) 7.dp - (gap + 20.dp) / 2 else 0.dp
-        if (face > 0.dp) {
+        // Center the glass on exactly the same layout node as the SVG face.
+        val statusHeight = with(LocalDensity.current) { 20.sp.toDp() }
+        val offset = 7.dp - (gap + statusHeight) / 2
+        if (face >= 96.dp) {
+            val field = with(LocalDensity.current) { Size(maxWidth.toPx(), maxHeight.toPx()) }
+            val lensSize = face * .89f
             Canvas(Modifier.matchParentSize()) {
-                val radius = face.toPx() * .445f
                 val lens = center + Offset(0f, offset.toPx())
-                val pitch = 13.dp.toPx()
-                val nx = (center.x / pitch).toInt()
-                val ny = (center.y / pitch).toInt()
-                // A regular CSS tile field. Refract just the dots under the lens,
-                // with an analytic blur kernel so no screen-sized blur pass is needed.
-                val blur = Brush.radialGradient(listOf(colors.dialDot.copy(alpha = .006f), Color.Transparent),
-                    center = Offset.Zero, radius = 5.dp.toPx())
-                for (i in -nx..nx) for (j in -ny..ny) {
-                    val d = Offset(i * pitch, j * pitch + 3.dp.toPx())
-                    val r = Offset(d.x / center.x, d.y / center.y).getDistance() / 1.4142f
-                    val mask = when {
-                        r < .15f -> 1f
-                        r < .63f -> 1f - .267f * (r - .15f) / .48f
-                        else -> (.733f * (.92f - r) / .29f).coerceAtLeast(0f)
-                    }
-                    val p = center + d
-                    val local = p - lens
-                    val ratio = local.getDistance() / radius
-                    if (ratio >= 1f) {
-                        drawCircle(colors.dialDot, .95.dp.toPx(), p, alpha = mask * .65f)
-                    } else {
-                        val bent = lens + local * (1f + .08f * (1f - ratio * ratio))
-                        translate(bent.x, bent.y) {
-                            drawCircle(blur, 5.dp.toPx(), Offset.Zero, alpha = mask * .65f)
-                        }
-                    }
+                val radius = lensSize.toPx() / 2
+                val cutout = Path().apply { addOval(Rect(lens, radius)) }
+                clipPath(cutout, ClipOp.Difference) {
+                    drawDotField(colors.dialDot, size, center, 0f)
+                    val shadowCenter = lens + Offset(0f, 8.dp.toPx())
+                    val spread = 29.dp.toPx()
+                    drawCircle(Brush.radialGradient(
+                        0f to Color.Black.copy(.024f),
+                        radius / (radius + spread) to Color.Black.copy(.012f),
+                        1f to Color.Transparent,
+                        center = shadowCenter, radius = radius + spread,
+                    ), radius + spread, shadowCenter)
                 }
-                drawCircle(Brush.radialGradient(
-                    0f to Color.Transparent, .79f to Color.Transparent,
-                    .84f to Color.Black.copy(.015f), 1f to Color.Transparent,
-                    center = lens + Offset(0f, 8.dp.toPx()), radius = radius + 29.dp.toPx(),
-                ), radius + 29.dp.toPx(), lens + Offset(0f, 8.dp.toPx()))
-                drawCircle(colors.background.copy(.65f), radius, lens)
-                drawCircle(Brush.verticalGradient(listOf(Color.White.copy(.31f), Color.Transparent,
-                    Color.Black.copy(.047f)), lens.y - radius, lens.y + radius),
-                    radius - .5.dp.toPx(), lens, style = Stroke(1.dp.toPx()))
+            }
+            Box(Modifier.offset(y = offset).size(lensSize).clip(CircleShape)) {
+                Canvas(Modifier.matchParentSize().glassFilter(2.1.dp, 1.5f)) {
+                    drawRect(colors.background)
+                    drawDotField(colors.dialDot, field, center - Offset(0f, offset.toPx()), center.x)
+                }
+                Canvas(Modifier.matchParentSize()) {
+                    drawRect(colors.background.copy(.65f))
+                    drawCircle(Brush.verticalGradient(listOf(Color.White.copy(.31f), Color.Transparent,
+                        Color.Black.copy(.047f))), center.x - .5.dp.toPx(), style = Stroke(1.dp.toPx()))
+                }
             }
         }
         Column(Modifier.offset(y = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -257,7 +253,7 @@ fun ProgressDial(
                             val blur by transition.animateFloat({ tween(if (motionEnabled) 320 else 0, easing = CssEase) },
                                 label = "Digit blur") { if (it == EnterExitState.Visible) 0f else 6f }
                             val font = (when { count > 999 -> 55; count > 99 -> 69; else -> 86 }) * scale
-                            Text("$count", Modifier.offset(x = 1.dp, y = (-1 * scale).dp).blur(blur.dp), color = colors.ink,
+                            Text("$count", Modifier.offset(x = 1.dp, y = (-1 * scale).dp).glassFilter(blur.dp), color = colors.ink,
                                 fontFamily = ReticleFontFamily, fontSize = font.sp, lineHeight = font.sp,
                                 letterSpacing = (-5.6f * scale).sp, style = TextStyle(fontFeatureSettings = "tnum"))
                         }
@@ -282,3 +278,28 @@ fun ProgressDial(
 }
 
 internal val CssEase = CubicBezierEasing(.25f, .1f, .25f, 1f)
+
+// The same 13 dp tile lattice is sampled in screen and lens coordinates.
+// Distortion falls to zero at the rim so the two fields meet without a seam.
+private fun DrawScope.drawDotField(color: Color, field: Size, origin: Offset, lensRadius: Float) {
+    val pitch = 13.dp.toPx()
+    val nx = (field.width / (2 * pitch)).toInt()
+    val ny = (field.height / (2 * pitch)).toInt()
+    for (i in -nx..nx) for (j in -ny..ny) {
+        val delta = Offset(i * pitch, j * pitch + 3.dp.toPx())
+        val r = Offset(delta.x / field.width, delta.y / field.height).getDistance() * 1.4142f
+        val mask = when {
+            r < .15f -> 1f
+            r < .63f -> 1f - .267f * (r - .15f) / .48f
+            else -> (.733f * (.92f - r) / .29f).coerceAtLeast(0f)
+        }
+        var p = origin + delta
+        if (lensRadius > 0f) {
+            val local = p - center
+            val ratio = local.getDistance() / lensRadius
+            if (ratio > 1.05f) continue
+            p = center + local * (1f + .08f * (1f - ratio * ratio))
+        }
+        drawCircle(color, .95.dp.toPx(), p, alpha = mask)
+    }
+}

@@ -151,12 +151,12 @@ fun ReticleSwitch(
 
     val fraction by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = tween(durationMillis = if (motionEnabled) 180 else 0),
+        animationSpec = tween(durationMillis = if (motionEnabled) 250 else 0),
         label = "switch thumb",
     )
     val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.accent else colors.switchOffTrack,
-        animationSpec = tween(durationMillis = if (motionEnabled) 180 else 0),
+        targetValue = if (checked) colors.ink else colors.dialRing,
+        animationSpec = tween(durationMillis = if (motionEnabled) 250 else 0),
         label = "switch track",
     )
 
@@ -177,23 +177,23 @@ fun ReticleSwitch(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(width = 48.dp, height = 28.dp)) {
+        Canvas(modifier = Modifier.size(width = 42.dp, height = 25.dp)) {
             val w = size.width
             val h = size.height
             val trackRadius = h / 2f
             drawRoundRect(
-                color = trackColor.copy(alpha = if (enabled) 1f else 0.45f),
+                color = if (enabled) trackColor else trackColor.copy(alpha = trackColor.alpha * .45f),
                 cornerRadius = CornerRadius(trackRadius, trackRadius),
                 size = size,
             )
-            val inset = 3.dp.toPx()
+            val inset = 4.dp.toPx()
             val thumbRadius = (h - inset * 2f) / 2f
             val minX = inset + thumbRadius
             val maxX = w - inset - thumbRadius
             val visualFraction = if (rtl) 1f - fraction else fraction
             val thumbX = minX + (maxX - minX) * visualFraction
             drawCircle(
-                color = colors.switchThumb,
+                color = if (checked) colors.background else colors.ink,
                 radius = thumbRadius,
                 center = Offset(thumbX, h / 2f),
             )
@@ -521,13 +521,13 @@ fun ReticleHorizontalSlider(
             .height(48.dp)
             .onSizeChanged { widthPx = it.width.toFloat() }
             .pointerInput(rtl) {
-                val thumbRadiusPx = 11.dp.toPx()
+                val thumbRadiusPx = 8.dp.toPx()
                 detectTapGestures { offset ->
                     onValueChange(pointerToLogical(offset.x, thumbRadiusPx))
                 }
             }
             .pointerInput(rtl) {
-                val thumbRadiusPx = 11.dp.toPx()
+                val thumbRadiusPx = 8.dp.toPx()
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         dragging = true
@@ -554,8 +554,8 @@ fun ReticleHorizontalSlider(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxWidth().height(26.dp)) {
-            val thumbRadius = 11.dp.toPx()
-            val trackHeight = 5.dp.toPx()
+            val thumbRadius = 8.dp.toPx()
+            val trackHeight = 8.dp.toPx()
             val startX = thumbRadius
             val endX = (size.width - thumbRadius).coerceAtLeast(startX + 1f)
             val cy = size.height / 2f
@@ -563,15 +563,15 @@ fun ReticleHorizontalSlider(
             // Inactive full rail
             drawRoundRect(
                 color = inactiveColor,
-                topLeft = Offset(startX, cy - trackHeight / 2f),
-                size = Size(endX - startX, trackHeight),
+                topLeft = Offset(2.dp.toPx(), cy - trackHeight / 2f),
+                size = Size((size.width - 4.dp.toPx()).coerceAtLeast(0f), trackHeight),
                 cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f),
             )
 
             // Active fill + thumb position (RTL-mirrored)
             val thumbX = startX + (endX - startX) * (if (rtl) 1f - displayValue else displayValue)
-            val fillLeft = if (rtl) thumbX else startX
-            val fillWidth = (if (rtl) endX - thumbX else thumbX - startX).coerceAtLeast(0f)
+            val fillLeft = if (rtl) thumbX else 2.dp.toPx()
+            val fillWidth = (if (rtl) size.width - 2.dp.toPx() - thumbX else thumbX - fillLeft).coerceAtLeast(0f)
 
             drawRoundRect(
                 color = activeColor,

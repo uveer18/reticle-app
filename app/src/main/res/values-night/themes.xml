@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="reticle_window">#080808</color>
+    <style name="Theme.Reticle" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/reticle_window</item>
+        <item name="android:windowSplashScreenBackground">@color/reticle_window</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

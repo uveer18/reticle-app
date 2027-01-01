@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -54,6 +56,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -215,7 +219,9 @@ fun MechanicalWheel(
     modifier: Modifier = Modifier,
     inactiveDisplayText: String? = null,
     parseExactInput: ((String) -> Int?)? = null,
+    literalOptions: Boolean = false,
     forcePreviewVisibleForScreenshot: Boolean = false,
+    onEditorVisibilityChange: (Boolean) -> Unit = {},
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
@@ -386,7 +392,7 @@ fun MechanicalWheel(
     BoxWithConstraints(
         modifier = modifier
             .testTag("wheel_$wheelId")
-            .widthIn(min = 84.dp, max = 110.dp)
+            .widthIn(min = 84.dp, max = if (literalOptions) 420.dp else 110.dp)
             .height(144.dp).clipToBounds()
             .controlFocus()
             .onKeyEvent { event ->
@@ -432,7 +438,12 @@ fun MechanicalWheel(
                         onActivate(wheelId)
                         tryAwaitRelease()
                     },
-                    onTap = {
+                    onTap = { point ->
+                        // Tap the number for the prototype editor. The label and
+                        // neighbour slots remain available for a quick wheel preview.
+                        if (parseExactInput != null && point.y - size.height / 2f in -14.dp.toPx()..34.dp.toPx()) {
+                            showExactDialog = true
+                        }
                         cancelOngoingSettle()
                         moving = false
                         onMovingChange(false)
@@ -514,11 +525,11 @@ fun MechanicalWheel(
                 if (abs(distance) >= 1f || currentIdx + delta !in minIndex..maxIndex) continue
                 if (delta != 0 && (!motionEnabled || inactiveDisplayText != null)) continue
                 val formatted = if (delta == 0) activeFormatted else formatValue(currentIdx + delta)
-                val unit = formatted.endsWith("s")
-                val number = formatted.removeSuffix("s").removeSuffix(".0")
-                val font = minOf(if (number.length >= 4) 25f else 41f,
+                val unit = !literalOptions && formatted.endsWith("s")
+                val number = if (literalOptions) formatted else formatted.removeSuffix("s").removeSuffix(".0")
+                val font = minOf(if (number.length >= 4 && !literalOptions) 25f else 41f,
                     (slotWidth - inset.value - if (unit) 15f else 0f) /
-                        (.62f * number.length * density.fontScale), 44f / density.fontScale).coerceAtLeast(1f)
+                        ((if (literalOptions) .70f else .62f) * number.length.coerceAtLeast(1) * density.fontScale), 44f / density.fontScale).coerceAtLeast(1f)
                 val value = buildAnnotatedString {
                     append(number)
                     if (unit) withStyle(SpanStyle(fontSize = minOf(19f, font * .7f).sp, letterSpacing = (-.4).sp)) {
@@ -532,7 +543,7 @@ fun MechanicalWheel(
                     rotationX = if (motionEnabled) -distance * 55f else 0f
                     alpha = if (motionEnabled) 1f - abs(distance) * .85f else 1f
                 }, color = colors.ink, fontFamily = ReticleFontFamily, fontSize = font.sp, lineHeight = font.sp,
-                    fontWeight = FontWeight(430), letterSpacing = (-2).sp, maxLines = 1,
+                    fontWeight = FontWeight(430), letterSpacing = if (literalOptions) (-.035f * font).sp else (-2).sp, maxLines = 1,
                     style = TextStyle(fontFeatureSettings = "tnum"))
             }
         }
@@ -552,6 +563,10 @@ fun MechanicalWheel(
     }
 
     if (showExactDialog && parseExactInput != null && enabled) {
+        DisposableEffect(Unit) {
+            onEditorVisibilityChange(true)
+            onDispose { onEditorVisibilityChange(false) }
+        }
         WheelEntrySheet(wheelId, label, selectedIndex, minIndex, maxIndex, formatValue, parseExactInput,
             dismiss = { showExactDialog = false },
             submit = { index ->
@@ -584,18 +599,23 @@ private fun WheelEntrySheet(
     val span = (upper - min).coerceAtLeast(1)
     val motion = LocalMotionEnabled.current
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window) {
+            window?.setDimAmount(34f / 255)
+            onDispose { }
+        }
         val reveal = remember { Animatable(if (motion) 0f else 1f) }
         LaunchedEffect(Unit) {
             if (motion) reveal.animateTo(1f, tween(350, easing = CubicBezierEasing(.2f, .8f, .2f, 1f)))
         }
-        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().padding(WindowInsets.ime.asPaddingValues()), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
             Column(Modifier.fillMaxWidth().graphicsLayer {
                 alpha = reveal.value
                 translationY = 60.dp.toPx() * (1f - reveal.value)
             }.background(colors.background, RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp))
                 .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 23.dp, bottom = 35.dp)) {
+                .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 35.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (interval) "Interval in seconds" else label, Modifier.weight(1f), color = colors.ink,
                         fontFamily = ReticleFontFamily, fontSize = 20.sp, fontWeight = FontWeight(550))
@@ -605,7 +625,7 @@ private fun WheelEntrySheet(
                     }
                 }
                 BasicTextField(value = draft, onValueChange = { draft = it }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp)
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp)
                         .semantics { contentDescription = "Exact $label" },
                     textStyle = TextStyle(color = if (parsed == null) colors.accent else colors.ink,
                         fontFamily = ReticleFontFamily, fontSize = 48.sp, textAlign = TextAlign.Center),
@@ -616,7 +636,7 @@ private fun WheelEntrySheet(
                     onValueChange = { draft = display((min + it * span).roundToInt().coerceIn(min, max)) },
                     contentDescriptionText = "$label range",
                 )
-                Spacer(Modifier.height(15.dp))
+                Spacer(Modifier.height(17.dp))
                 Box(Modifier.fillMaxWidth().height(54.dp)
                     .background(colors.ink.copy(if (parsed != null) 1f else .3f), RoundedCornerShape(28.dp))
                     .clickable(enabled = parsed != null, role = Role.Button) { parsed?.let(submit) },

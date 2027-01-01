@@ -2,6 +2,8 @@ package com.reticle.app.ui.screens
 
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +52,11 @@ import com.reticle.app.model.AppearancePreferences
 import com.reticle.app.model.NotificationDeliveryStatus
 import com.reticle.app.model.RuntimeDiagnostics
 import com.reticle.app.model.ThemeMode
+import com.reticle.app.service.HistoryEntry
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import java.text.DateFormat
+import java.util.Date
 import com.reticle.app.ui.components.ReticleAnimatedCheck
 import com.reticle.app.ui.components.ReticleBackHeader
 import com.reticle.app.ui.components.ReticleHorizontalSlider
@@ -61,11 +68,6 @@ import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
 import com.reticle.app.ui.theme.ReticleRed
 
-/**
- * `25 · Settings`:
- * Shows Appearance, Motion, and Haptics. Keeps diagnostic/simulator access out
- * of the primary interface (exposed only as a secondary debug sheet in debug builds).
- */
 @Composable
 fun SettingsScreen(
     preferences: AppearancePreferences,
@@ -74,166 +76,152 @@ fun SettingsScreen(
     onToggleHaptics: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    // Secondary debug-only diagnostics hooks (never rendered in release builds or primary capture UI)
-    diagnostics: RuntimeDiagnostics? = null,
-    notificationStatus: NotificationDeliveryStatus? = null,
-    diagnosticEntries: List<DiagnosticEntry> = emptyList(),
-    debugSimulatorEnabled: Boolean = false,
     sessionActive: Boolean = false,
-    onToggleDebugSimulator: ((Boolean) -> Unit)? = null,
-    onRefreshDiagnostics: (() -> Unit)? = null,
-    onRequestNotificationPermission: (() -> Unit)? = null,
-    showDebugFooter: Boolean = BuildConfig.ENABLE_DEBUG_SIMULATOR,
+    autoQueue: Boolean = preferences.autoQueue,
+    onQueue: (Boolean) -> Unit = {},
+    onKeep: (Boolean) -> Unit = {},
+    onAccent: (AccentMode) -> Unit = {},
+    onCustom: () -> Unit = {},
+    onReplay: () -> Unit = {},
+    onDiagnostics: () -> Unit = {},
+    onHistory: () -> Unit = {},
 ) {
     val colors = LocalReticleColors.current
-    var showDebugDialog by remember { mutableStateOf(false) }
-
-    val accentSummary = when (preferences.accentMode) {
-        AccentMode.DEFAULT -> "Default"
-        AccentMode.MATERIAL_YOU -> "Material You"
-        AccentMode.CUSTOM -> formatHexRgb(preferences.customAccentArgb)
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
-    ) {
-        ReticleBackHeader(
-            title = "Settings",
-            onBack = onBack,
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        ReticlePillRow(onClick = onOpenAppearance) {
-            Text(
-                text = "Appearance",
-                color = colors.ink,
-                fontFamily = ReticleFontFamily,
-                fontSize = 16.sp,
-            )
-            Text(
-                text = "$accentSummary ›",
-                color = colors.secondaryInk,
-                fontFamily = ReticleFontFamily,
-                fontSize = 15.sp,
-            )
+    Column(modifier.fillMaxSize().background(colors.background).statusBarsPadding()
+        .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 16.dp)) {
+        SettingsHeading("Settings", onBack)
+        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clickable(onClick = onOpenAppearance).padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Appearance", Modifier.weight(1f), fontSize = 11.sp, color = colors.secondaryInk,
+                letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium)
+            Text("›", color = colors.secondaryInk, fontSize = 21.sp)
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        ReticlePillRow(
-            onClick = { onToggleMotion(!preferences.motionEnabled) },
-            role = Role.Switch,
-        ) {
-            Text(
-                text = "Motion",
-                color = colors.ink,
-                fontFamily = ReticleFontFamily,
-                fontSize = 16.sp,
-            )
-            ReticleSwitch(
-                checked = preferences.motionEnabled,
-                onCheckedChange = onToggleMotion,
-                contentDescriptionText = "Motion",
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        ReticlePillRow(
-            onClick = { onToggleHaptics(!preferences.hapticsEnabled) },
-            role = Role.Switch,
-        ) {
-            Text(
-                text = "Haptics",
-                color = colors.ink,
-                fontFamily = ReticleFontFamily,
-                fontSize = 16.sp,
-            )
-            ReticleSwitch(
-                checked = preferences.hapticsEnabled,
-                onCheckedChange = onToggleHaptics,
-                contentDescriptionText = "Haptics",
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        if (showDebugFooter && diagnostics != null) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                ReticleTextAction(
-                    text = "Debug diagnostics",
-                    color = colors.secondaryInk,
-                    onClick = {
-                        onRefreshDiagnostics?.invoke()
-                        showDebugDialog = true
-                    },
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-    }
-
-    if (showDebugDialog && diagnostics != null) {
-        AlertDialog(
-            onDismissRequest = { showDebugDialog = false },
-            title = { Text("Debug Diagnostics", fontFamily = ReticleFontFamily) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Python: ${diagnostics.pythonVersion ?: "loading…"} · Reticle: ${diagnostics.engineVersion ?: "-"} · init: ${diagnostics.pythonInitMs ?: "-"} ms",
-                        fontSize = 13.sp,
-                    )
-                    Text(
-                        text = "Heap: ${"%.1f".format(diagnostics.javaHeapUsedMb)} MiB · PSS: ${"%.1f".format(diagnostics.nativePssMb)} MiB · Snapshots: ${diagnostics.bridgeSnapshotCount}",
-                        fontSize = 13.sp,
-                    )
-                    notificationStatus?.let { ns ->
-                        Text(
-                            text = "Notifications: ${if (ns.notificationsPermitted) "Granted" else "Denied"} · Live Updates: ${if (ns.promotedNotificationsPermitted) "Permitted" else "Fallback"}",
-                            fontSize = 13.sp,
-                        )
-                        if (!ns.notificationsPermitted && onRequestNotificationPermission != null) {
-                            TextButton(onClick = onRequestNotificationPermission) {
-                                Text("Request notification permission")
-                            }
-                        }
+        val material = if (colors.isDark) androidx.compose.material3.dynamicDarkColorScheme(
+            androidx.compose.ui.platform.LocalContext.current) else androidx.compose.material3.dynamicLightColorScheme(
+            androidx.compose.ui.platform.LocalContext.current)
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Triple(AccentMode.DEFAULT, "Default", ReticleRed),
+                Triple(AccentMode.MATERIAL_YOU, "Material You", material.primary),
+                Triple(AccentMode.CUSTOM, "Custom", Color(preferences.customAccentArgb))).forEach { (id, name, color) ->
+                val selected = preferences.accentMode == id
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable {
+                    if (id == AccentMode.CUSTOM) onCustom() else onAccent(id)
+                }.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(48.dp).then(if (selected) Modifier.border(1.5.dp, colors.ink, CircleShape)
+                        else Modifier), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(38.dp).background(color, CircleShape))
                     }
-                    if (onToggleDebugSimulator != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Loopback Sony simulator", fontSize = 14.sp)
-                            ReticleSwitch(
-                                checked = debugSimulatorEnabled,
-                                enabled = !sessionActive,
-                                onCheckedChange = onToggleDebugSimulator,
-                                contentDescriptionText = "Debug simulator",
-                            )
-                        }
-                    }
-                    diagnosticEntries.takeLast(8).forEach { e ->
-                        Text("[${e.level}] ${e.tag}: ${e.message}", fontSize = 11.sp)
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(name, color = if (selected) colors.ink else colors.secondaryInk,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, fontSize = 12.sp)
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDebugDialog = false }) { Text("Close") }
-            },
-        )
+            }
+        }
+        if (preferences.accentMode == AccentMode.CUSTOM) SettingLine("Accent color", formatHexRgb(preferences.customAccentArgb), onCustom)
+        PreferenceToggle("Reduce motion", !preferences.motionEnabled) { onToggleMotion(!it) }
+        PreferenceToggle("Haptics", preferences.hapticsEnabled, change = onToggleHaptics)
+        SettingLine("Replay introduction", "›", onReplay, !sessionActive)
+        SectionCaption("Capture")
+        PreferenceToggle("Auto-queue immediate shots", autoQueue, !sessionActive, onQueue)
+        PreferenceToggle("Keep details expanded", preferences.keepDetailsExpanded, change = onKeep)
+        SettingLine("History", "›", onHistory)
+        SectionCaption("About")
+        SettingLine("Diagnostics", "›", onDiagnostics)
+        Column(Modifier.padding(horizontal = 9.dp, vertical = 18.dp)) {
+            Text("Reticle", fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-1).sp, color = colors.ink)
+            Text("A wireless intervalometer for Sony cameras. Set a shooting interval, adjust camera settings and review each sequence from your phone.",
+                Modifier.padding(vertical = 10.dp), fontSize = 14.sp, lineHeight = 21.sp, color = colors.secondaryInk)
+            Text("Created by Udayveer", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.ink)
+            Text("Version ${BuildConfig.VERSION_NAME}", Modifier.padding(top = 5.dp),
+                fontSize = 12.sp, color = colors.secondaryInk)
+        }
+    }
+}
+
+@Composable
+internal fun SettingsHeading(title: String, back: () -> Unit) {
+    val colors = LocalReticleColors.current
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 22.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).clickable(onClick = back).semantics { contentDescription = "Back" },
+            contentAlignment = Alignment.Center) {
+            Text("‹", fontSize = 32.sp, color = colors.ink)
+        }
+        Text(title, Modifier.padding(start = 9.dp), fontSize = 27.sp, fontWeight = FontWeight(550),
+            color = colors.ink, letterSpacing = (-1.3).sp)
+    }
+}
+
+@Composable
+internal fun SectionCaption(title: String) {
+    Text(title.uppercase(), Modifier.padding(start = 9.dp, top = 19.dp, bottom = 8.dp),
+        color = LocalReticleColors.current.secondaryInk, fontSize = 11.sp, letterSpacing = 1.1.sp)
+}
+
+@Composable
+internal fun SettingLine(title: String, value: String, action: (() -> Unit)? = null, enabled: Boolean = true) {
+    val colors = LocalReticleColors.current
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp)
+        .then(if (action != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = action) else Modifier)
+        .padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), color = if (enabled) colors.ink else colors.secondaryInk, fontSize = 15.sp)
+        Text(value, color = colors.secondaryInk, fontSize = if (value == "›") 22.sp else 13.sp)
+    }
+}
+
+@Composable
+private fun PreferenceToggle(title: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    val colors = LocalReticleColors.current
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp)
+        .clickable(enabled = enabled) { change(!checked) }.padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), color = if (enabled) colors.ink else colors.secondaryInk, fontSize = 15.sp)
+        ReticleSwitch(checked, change, title, enabled = enabled)
+    }
+}
+
+@Composable
+internal fun DiagnosticsScreen(
+    state: com.reticle.app.ui.ReticleRouteUiState,
+    readiness: String,
+    back: () -> Unit,
+    refresh: () -> Unit,
+    toggleSimulator: (Boolean) -> Unit,
+    requestPermission: () -> Unit,
+) {
+    val colors = LocalReticleColors.current
+    val runtime = state.diagnostics
+    val notifications = state.notificationStatus
+    val camera = state.form.discoveryResult
+    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().navigationBarsPadding()
+        .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 16.dp)) {
+        SettingsHeading("Diagnostics", back)
+        SectionCaption("Runtime")
+        SettingLine("Python", runtime.pythonVersion ?: "Loading")
+        SettingLine("Bridge", "Chaquopy")
+        SettingLine("Engine", runtime.engineVersion ?: "—")
+        SettingLine("Foreground service", state.serviceState.name.lowercase().replaceFirstChar { it.uppercase() })
+        SectionCaption("Connection")
+        SettingLine("Camera", camera?.modelName ?: "—")
+        SettingLine("Wi-Fi", if (camera?.isSimulated == true) "Simulator" else state.connectionSnapshot.state.name)
+        SettingLine("Readiness", readiness)
+        SectionCaption("Notifications")
+        SettingLine("Permission", if (notifications.notificationsPermitted) "Granted" else "Request ›",
+            if (notifications.notificationsPermitted) null else requestPermission)
+        SettingLine("Live Updates", if (notifications.promotedNotificationsPermitted) "Permitted" else "Fallback")
+        SectionCaption("Debug")
+        SettingLine("Heap / PSS", "%.1f / %.1f MiB".format(runtime.javaHeapUsedMb, runtime.nativePssMb))
+        SettingLine("Snapshots", runtime.bridgeSnapshotCount.toString())
+        SettingLine("Refresh diagnostics", "↻", refresh)
+        if (BuildConfig.ENABLE_DEBUG_SIMULATOR) {
+            PreferenceToggle("Loopback Sony simulator", state.form.useDebugSimulator,
+                state.serviceState == com.reticle.app.model.ForegroundServiceState.STOPPED, toggleSimulator)
+            state.diagnosticEntries.takeLast(8).forEach { entry ->
+                Text("[${entry.level}] ${entry.tag}  ${entry.message}", Modifier.padding(9.dp),
+                    fontSize = 12.sp, color = colors.secondaryInk)
+            }
+        }
     }
 }
 
@@ -518,3 +506,40 @@ fun parseHexRgb(text: String): Int? {
 }
 
 private fun Color.luminanceSafe(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+@Composable
+fun HistoryScreen(entries: List<HistoryEntry>, back: () -> Unit) {
+    val colors = LocalReticleColors.current
+    val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()
+        .navigationBarsPadding().padding(horizontal = 22.dp, vertical = 16.dp)) {
+        SettingsHeading("History", back)
+        if (entries.isEmpty()) {
+            Text("Finished sessions will appear here.", Modifier.padding(9.dp), color = colors.secondaryInk)
+        } else {
+            SectionCaption("Last 100 sessions")
+            LazyColumn {
+                items(entries, key = { it.id }) { run ->
+                    var expanded by remember { mutableStateOf(false) }
+                    val mode = run.interval?.let { "Interval · ${it}s" } ?: "Immediate"
+                    Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(9.dp)) {
+                        Text(date.format(Date(run.startMs)) + if (run.simulated) " · Simulator" else "",
+                            color = colors.secondaryInk, fontSize = 12.sp)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${run.finalized} / ${run.target} frames", color = colors.ink, fontSize = 19.sp)
+                            Text(formatMmSs((run.durationMs / 1000L).toDouble()), color = colors.ink, fontSize = 19.sp)
+                        }
+                        Text("$mode · " + (if (run.completed) "Completed" else "Terminated") +
+                            if (expanded) "  −" else "  +", color = colors.secondaryInk, fontSize = 13.sp)
+                    }
+                    if (expanded) {
+                        SettingLine("Acknowledged", run.acknowledged.toString())
+                        SettingLine("Failed", run.failed.toString())
+                        SettingLine("Ambiguous", run.ambiguous.toString())
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.ink.copy(alpha = .08f)))
+                }
+            }
+        }
+    }
+}
