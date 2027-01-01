@@ -1,6 +1,5 @@
 package com.reticle.app.ui.screens
 
-import android.graphics.Color as AndroidColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -8,9 +7,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,15 +38,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -51,8 +60,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import com.reticle.app.BuildConfig
 import com.reticle.app.model.AccentMode
 import com.reticle.app.model.AppearancePreferences
@@ -64,6 +75,7 @@ import com.reticle.app.ui.components.ReticleHorizontalSlider
 import com.reticle.app.ui.components.ReticlePillRow
 import com.reticle.app.ui.components.ReticleSwitch
 import com.reticle.app.ui.components.ReticleTextAction
+import com.reticle.app.ui.components.controlFocus
 import com.reticle.app.ui.components.rememberReticleHaptics
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
@@ -71,6 +83,7 @@ import com.reticle.app.ui.theme.ReticleFontFamily
 import com.reticle.app.ui.theme.ReticleRed
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -126,6 +139,7 @@ fun SettingsScreen(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 56.dp)
+                .controlFocus(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button) {
                     haptics.button()
                     appearanceExpanded = !appearanceExpanded
@@ -185,6 +199,7 @@ fun SettingsScreen(
                             Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)
+                                .controlFocus(shape)
                                 .clip(shape)
                                 .background(if (selected) colors.ink else colors.surfaceRow)
                                 .clickable(role = Role.RadioButton) {
@@ -229,6 +244,7 @@ fun SettingsScreen(
                         Column(
                             Modifier
                                 .weight(1f)
+                                .controlFocus(RoundedCornerShape(14.dp))
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable(role = Role.Button) {
                                     haptics.button()
@@ -328,6 +344,7 @@ internal fun SettingsHeading(
             Box(
                 Modifier
                     .defaultMinSize(minWidth = 34.dp, minHeight = 48.dp)
+                    .controlFocus(RoundedCornerShape(10.dp))
                     .clickable(role = Role.Button) {
                         haptics.button()
                         back()
@@ -384,10 +401,12 @@ internal fun SettingLine(
             .defaultMinSize(minHeight = 56.dp)
             .then(
                 if (action != null) {
-                    Modifier.clickable(enabled = enabled, role = Role.Button) {
-                        haptics.button()
-                        action()
-                    }
+                    Modifier
+                        .controlFocus(RoundedCornerShape(12.dp))
+                        .clickable(enabled = enabled, role = Role.Button) {
+                            haptics.button()
+                            action()
+                        }
                 } else {
                     Modifier
                 },
@@ -413,6 +432,7 @@ private fun PreferenceToggle(
         Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
+            .controlFocus(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, role = Role.Switch) {
                 val next = !checked
                 haptics.toggle(next)
@@ -596,9 +616,11 @@ private fun ThemeOptionRow(
 
 /**
  * `27 · Custom accent`:
- * Previews changes locally across the full HSV hue spectrum (never restricted
- * to shades of red), plus saturation/value refinement and validated `#RRGGBB`
- * hex input. Apply commits once; Back/Cancel discards uncommitted changes.
+ * Standard 2D full-spectrum gradient picker:
+ * - Horizontal axis: full 360° Hue spectrum (every color)
+ * - Vertical axis: Luminance / Lightness (bright light at top -> vivid mid -> deep dark at bottom)
+ * - Saturation slider underneath + live color swatch & validated `#RRGGBB` hex input
+ * Apply commits once; Back/Cancel discards uncommitted changes.
  */
 @Composable
 fun CustomAccentScreen(
@@ -609,17 +631,16 @@ fun CustomAccentScreen(
 ) {
     val colors = LocalReticleColors.current
     val haptics = rememberReticleHaptics()
-    val initialHsv = remember(initialColorArgb) {
-        FloatArray(3).also { AndroidColor.colorToHSV(initialColorArgb or (0xFF shl 24), it) }
+    val initialHsl = remember(initialColorArgb) {
+        FloatArray(3).also { ColorUtils.colorToHSL(initialColorArgb or (0xFF shl 24), it) }
     }
 
-    var hueFraction by remember(initialColorArgb) { mutableFloatStateOf((initialHsv[0] / 360f).coerceIn(0f, 1f)) }
-    var satFraction by remember(initialColorArgb) { mutableFloatStateOf(initialHsv[1].coerceIn(0.15f, 1f)) }
-    var valFraction by remember(initialColorArgb) { mutableFloatStateOf(initialHsv[2].coerceIn(0.25f, 1f)) }
-    var showFineSliders by remember { mutableStateOf(false) }
+    var hueFraction by remember(initialColorArgb) { mutableFloatStateOf((initialHsl[0] / 360f).coerceIn(0f, 1f)) }
+    var satFraction by remember(initialColorArgb) { mutableFloatStateOf(initialHsl[1].coerceIn(0f, 1f)) }
+    var lumFraction by remember(initialColorArgb) { mutableFloatStateOf(initialHsl[2].coerceIn(0f, 1f)) }
 
-    val previewArgb = remember(hueFraction, satFraction, valFraction) {
-        AndroidColor.HSVToColor(floatArrayOf(hueFraction * 360f, satFraction, valFraction))
+    val previewArgb = remember(hueFraction, satFraction, lumFraction) {
+        ColorUtils.HSLToColor(floatArrayOf(hueFraction * 360f, satFraction, lumFraction))
     }
     val previewColor = Color(previewArgb)
     var hexDraft by remember(previewArgb) { mutableStateOf(formatHexRgb(previewArgb)) }
@@ -631,111 +652,121 @@ fun CustomAccentScreen(
             .background(colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 22.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         SettingsHeading(
             title = "Custom accent",
             back = onCancel,
-            subtitle = "Choose an accent for Reticle.",
+            subtitle = "Drag horizontally for hue, vertically for luminance.",
         )
 
-        Spacer(modifier = Modifier.weight(0.7f))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Large live color preview circle
-        Box(
-            modifier = Modifier
-                .size(132.dp)
-                .clip(CircleShape)
-                .background(previewColor)
-                .clickable(role = Role.Button) {
-                    haptics.button()
-                    showFineSliders = !showFineSliders
-                }
-                .semantics { contentDescription = "Selected accent preview ${formatHexRgb(previewArgb)}" },
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Primary full-spectrum Hue slider (RTL-aware, moves thumb and fill together)
-        ReticleHorizontalSlider(
-            value = hueFraction,
-            onValueChange = { next ->
-                hueFraction = next
+        // Standard 2D full-spectrum Hue (horizontal) × Luminance (vertical) gradient picker
+        ColorGradientPad(
+            hueFraction = hueFraction,
+            satFraction = satFraction,
+            lumFraction = lumFraction,
+            selectedColor = previewColor,
+            onPick = { h, lum ->
+                hueFraction = h
+                lumFraction = lum
                 hexError = false
             },
-            contentDescriptionText = "Accent hue",
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp),
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Saturation control (muted -> vivid)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("SATURATION", color = colors.secondaryInk, fontSize = 11.sp, letterSpacing = 1.1.sp)
+            Text(
+                "${(satFraction * 100f).roundToInt()}%",
+                color = colors.secondaryInk,
+                fontSize = 12.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
+        ReticleHorizontalSlider(
+            value = satFraction,
+            onValueChange = { next ->
+                satFraction = next.coerceIn(0f, 1f)
+                hexError = false
+            },
+            contentDescriptionText = "Accent saturation",
             activeColor = previewColor,
             thumbColor = previewColor,
         )
 
-        if (showFineSliders) {
-            Spacer(modifier = Modifier.height(4.dp))
-            ReticleHorizontalSlider(
-                value = satFraction,
-                onValueChange = { next ->
-                    satFraction = next.coerceIn(0.05f, 1f)
-                    hexError = false
-                },
-                contentDescriptionText = "Accent saturation",
-                activeColor = previewColor,
-                thumbColor = previewColor,
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Live color swatch + validated editable hex readout (`#ED2024`)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.surfaceRow)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(previewColor)
+                    .border(1.dp, colors.ink.copy(alpha = 0.16f), CircleShape)
+                    .semantics { contentDescription = "Selected accent preview ${formatHexRgb(previewArgb)}" },
             )
-            ReticleHorizontalSlider(
-                value = valFraction,
-                onValueChange = { next ->
-                    valFraction = next.coerceIn(0.20f, 1f)
-                    hexError = false
+            BasicTextField(
+                value = hexDraft,
+                onValueChange = { raw ->
+                    val cleaned = raw.uppercase().take(7)
+                    hexDraft = cleaned
+                    val parsed = parseHexRgb(cleaned)
+                    if (parsed != null) {
+                        hexError = false
+                        val hsl = FloatArray(3)
+                        ColorUtils.colorToHSL(parsed, hsl)
+                        hueFraction = (hsl[0] / 360f).coerceIn(0f, 1f)
+                        satFraction = hsl[1].coerceIn(0f, 1f)
+                        lumFraction = hsl[2].coerceIn(0f, 1f)
+                    } else {
+                        hexError = cleaned.length >= 7
+                    }
                 },
-                contentDescriptionText = "Accent brightness",
-                activeColor = previewColor,
-                thumbColor = previewColor,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = if (hexError) ReticleRed else colors.ink,
+                    fontFamily = ReticleFontFamily,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Start,
+                    fontFeatureSettings = "tnum",
+                ),
+                cursorBrush = SolidColor(previewColor),
+                modifier = Modifier
+                    .width(96.dp)
+                    .semantics { contentDescription = "Hex color code" },
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Validated editable hex readout (`#ED2024`)
-        BasicTextField(
-            value = hexDraft,
-            onValueChange = { raw ->
-                val cleaned = raw.uppercase().take(7)
-                hexDraft = cleaned
-                val parsed = parseHexRgb(cleaned)
-                if (parsed != null) {
-                    hexError = false
-                    val hsv = FloatArray(3)
-                    AndroidColor.colorToHSV(parsed, hsv)
-                    hueFraction = (hsv[0] / 360f).coerceIn(0f, 1f)
-                    satFraction = hsv[1].coerceIn(0.05f, 1f)
-                    valFraction = hsv[2].coerceIn(0.20f, 1f)
-                } else {
-                    hexError = cleaned.length >= 7
-                }
-            },
-            singleLine = true,
-            textStyle = TextStyle(
-                color = if (hexError) ReticleRed else colors.ink,
-                fontFamily = ReticleFontFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Normal,
-                textAlign = TextAlign.Center,
-                fontFeatureSettings = "tnum",
-            ),
-            cursorBrush = SolidColor(previewColor),
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .semantics { contentDescription = "Hex color code" },
-        )
-
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.weight(1f, fill = true))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Apply pill uses the preview color live so the user sees button contrast before committing!
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
+                .controlFocus(CircleShape)
                 .clip(CircleShape)
                 .background(previewColor)
                 .clickable(role = Role.Button) {
@@ -759,6 +790,91 @@ fun CustomAccentScreen(
             onClick = onCancel,
         )
         Spacer(modifier = Modifier.height(14.dp))
+    }
+}
+
+@Composable
+private fun ColorGradientPad(
+    hueFraction: Float,
+    satFraction: Float,
+    lumFraction: Float,
+    selectedColor: Color,
+    onPick: (hueFraction: Float, lumFraction: Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalReticleColors.current
+    val haptics = rememberReticleHaptics()
+    var padSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastBucket by remember { mutableIntStateOf(-1) }
+
+    val hueStops = remember(satFraction) {
+        listOf(0f, 60f, 120f, 180f, 240f, 300f, 360f).map { deg ->
+            Color(ColorUtils.HSLToColor(floatArrayOf(deg % 360f, satFraction, 0.5f)))
+        }
+    }
+
+    fun emitOffset(pos: Offset, alwaysTick: Boolean) {
+        if (padSize.width <= 0 || padSize.height <= 0) return
+        val x = (pos.x / padSize.width.toFloat()).coerceIn(0f, 1f)
+        val y = (pos.y / padSize.height.toFloat()).coerceIn(0f, 1f)
+        val lum = (1f - y).coerceIn(0.05f, 0.95f)
+        val bucket = (x * 18f).roundToInt() * 100 + (lum * 12f).roundToInt()
+        if (alwaysTick || bucket != lastBucket) {
+            lastBucket = bucket
+            haptics.detent()
+        }
+        onPick(x, lum)
+    }
+
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .border(1.dp, colors.ink.copy(alpha = 0.14f), shape)
+            .onSizeChanged { padSize = it }
+            .pointerInput(Unit) {
+                detectTapGestures { offset -> emitOffset(offset, alwaysTick = true) }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { offset -> emitOffset(offset, alwaysTick = true) },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        emitOffset(change.position, alwaysTick = false)
+                    },
+                )
+            }
+            .semantics { contentDescription = "Color hue and luminance gradient picker" },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            // Horizontal full-spectrum hue gradient
+            drawRect(brush = Brush.horizontalGradient(hueStops))
+            // Vertical luminance gradient: top = white (luminance 1.0), middle = pure hue (0.5), bottom = black (0.0)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.White,
+                    0.5f to Color.Transparent,
+                    1.0f to Color.Black,
+                ),
+            )
+            // Draggable reticle selector cursor
+            val cx = (hueFraction.coerceIn(0f, 1f) * size.width)
+            val cy = ((1f - lumFraction.coerceIn(0f, 1f)) * size.height)
+            val radius = 11.dp.toPx()
+            drawCircle(color = selectedColor, radius = radius, center = Offset(cx, cy))
+            drawCircle(
+                color = Color.White,
+                radius = radius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 2.6.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.38f),
+                radius = radius + 1.4.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
     }
 }
 

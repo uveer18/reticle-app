@@ -232,6 +232,7 @@ fun ReticlePrimaryPillButton(
         modifier = modifier
             .fillMaxWidth()
             .height(54.dp)
+            .controlFocus(CircleShape)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -290,7 +291,7 @@ fun ReticleActionCircleButton(
         else -> colors.accent to colors.onAccent
     }
     Box(modifier, contentAlignment = Alignment.Center) {
-        Column(Modifier.size(diameter).graphicsLayer {
+        Column(Modifier.size(diameter).controlFocus(CircleShape).graphicsLayer {
             scaleX = factor
             scaleY = factor
             alpha = if (enabled) 1f else .3f
@@ -363,6 +364,7 @@ fun ReticleTextAction(
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
+            .controlFocus(RoundedCornerShape(14.dp))
             .clip(RoundedCornerShape(14.dp))
             .clickable(
                 enabled = enabled,
@@ -399,32 +401,17 @@ fun ReticlePillRow(
     content: @Composable RowScope.() -> Unit,
 ) {
     val colors = LocalReticleColors.current
-    val motionEnabled = LocalMotionEnabled.current
     val haptics = rememberReticleHaptics()
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val focused by interactionSource.collectIsFocusedAsState()
-    val hovered by interactionSource.collectIsHoveredAsState()
-    val outlineAlpha by animateFloatAsState(
-        targetValue = if ((pressed || focused || hovered) && onClick != null && enabled) 1f else 0f,
-        animationSpec = tween(durationMillis = if (motionEnabled) 120 else 0),
-        label = "transient row outline",
-    )
 
     val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
+            .then(if (onClick != null && enabled) Modifier.controlFocus(shape) else Modifier)
             .clip(shape)
             .background(colors.surfaceRow)
-            .then(
-                if (outlineAlpha > 0.01f) {
-                    Modifier.border(1.dp, colors.focusOutline.copy(alpha = colors.focusOutline.alpha * outlineAlpha), shape)
-                } else {
-                    Modifier
-                },
-            )
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -471,6 +458,7 @@ fun ReticleBackHeader(
             Box(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 34.dp, minHeight = 48.dp)
+                    .controlFocus(RoundedCornerShape(10.dp))
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(role = Role.Button) {
                         haptics.button()

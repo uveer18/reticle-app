@@ -2,6 +2,9 @@ package com.reticle.app.ui.theme
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -14,8 +17,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -176,6 +181,12 @@ fun isSystemReducedMotion(context: Context): Boolean {
     }
 }
 
+private object NoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = object : Modifier.Node() {}
+    override fun hashCode(): Int = -1
+    override fun equals(other: Any?): Boolean = other === this
+}
+
 @Composable
 fun ReticleTheme(
     preferences: AppearancePreferences = AppearancePreferences(),
@@ -245,7 +256,9 @@ fun ReticleTheme(
         MaterialTheme(
             colorScheme = materialScheme,
             typography = ReticleTypography,
-            content = content,
-        )
+        ) {
+            // Place inside MaterialTheme so Material 3's default ripple does not override it.
+            CompositionLocalProvider(LocalIndication provides NoIndication, content = content)
+        }
     }
 }

@@ -107,6 +107,9 @@ data class SessionScreenUiState(
     val modelName: String = "",
     val wifiSsid: String = "",
     val cameraReadinessLabel: String = "Offline",
+    val batteryPercent: Int? = null,
+    val batteryStatus: String? = null,
+    val formatLabel: String = "—",
     val rawConfirmed: Boolean = false,
     val mode: CaptureMode = CaptureMode.INTERVAL,
     val autoRefillImmediate: Boolean = true,
@@ -242,7 +245,9 @@ fun SessionScreen(
     val deadline = session.nextSlotDeadlineElapsedMs.takeIf { intervalRunning && session.mode == CaptureMode.INTERVAL }
     val expanded = state.detailsExpanded
     val needsRaw = state.editsEnabled && state.isConnected && state.isCameraReady && !state.rawConfirmed
-    val focus = remember { ControlFocus() }
+    val parentFocus = LocalControlFocus.current
+    val localFocus = remember { ControlFocus() }
+    val focus = parentFocus ?: localFocus
     CompositionLocalProvider(LocalControlFocus provides focus) {
         BoxWithConstraints(modifier.fillMaxSize().glassFilter(if (editorOpen) 5.dp else 0.dp).background(colors.background)
             .padding(WindowInsets.statusBars.asPaddingValues())
@@ -398,11 +403,15 @@ fun SessionScreen(
                         )
 
                         if (state.mode == CaptureMode.IMMEDIATE) {
-                            ValueCell("Queue", if (state.autoRefillImmediate) "Auto" else "Tap",
-                                Modifier.weight(1f).controlFocus().clickable {
+                            ValueCell(
+                                label = "Queue",
+                                value = if (state.autoRefillImmediate) "Auto" else "Tap",
+                                modifier = Modifier.weight(1f).controlFocus().clickable {
                                     haptics.toggle(!state.autoRefillImmediate)
                                     onSelectMode(CaptureMode.IMMEDIATE, !state.autoRefillImmediate)
-                                })
+                                },
+                                centered = true,
+                            )
                         } else {
                             MechanicalWheel(
                                 wheelId = "interval",
@@ -474,7 +483,9 @@ fun SessionScreen(
                 onToggleRawConfirmed, onDisconnectCamera, offlineMenu, cameraControls, controlsBusy,
                 predictiveDismissProgress = predictivePopupDismissProgress,
             )
-            FocusOutline(focus)
+            if (parentFocus == null) {
+                FocusOutline(focus)
+            }
         }
     }
 }
@@ -511,9 +522,14 @@ private fun DetailsHandle(level: Int, toggle: (Int) -> Unit) {
 private fun SessionMetrics(state: SessionScreenUiState) {
     val colors = LocalReticleColors.current
     val session = if (state.editsEnabled) SessionSnapshot() else state.session
+    val resolvedFormat = when {
+        state.formatLabel != "—" && state.formatLabel.isNotBlank() -> state.formatLabel
+        state.rawConfirmed -> "RAW"
+        else -> "—"
+    }
     val items = listOf("Acknowledged" to session.acknowledged, "Failed" to session.failed,
         "Ambiguous" to session.ambiguous, "Remaining" to (state.dialTarget - state.dialFinalized).coerceAtLeast(0),
-        "Recoveries" to session.recoveryEpisodes, "Format" to if (state.rawConfirmed) "RAW" else "—")
+        "Recoveries" to session.recoveryEpisodes, "Format" to resolvedFormat)
     Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
         items.chunked(3).forEach { group ->
@@ -523,8 +539,10 @@ private fun SessionMetrics(state: SessionScreenUiState) {
                         Text(name, fontSize = 11.sp, lineHeight = 14.sp, color = colors.secondaryInk)
                         Spacer(Modifier.height(4.dp))
                         val issue = (name == "Failed" || name == "Ambiguous") && value != 0
-                        Text(value.toString(), fontSize = 22.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Medium,
-                            color = if (issue) colors.accent else colors.ink)
+                        val text = value.toString()
+                        val fontSize = if (text.length >= 7) 15.sp else if (text.length >= 5) 18.sp else 22.sp
+                        Text(text, fontSize = fontSize, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Medium,
+                            color = if (issue) colors.accent else colors.ink, maxLines = 1)
                     }
                 }
             }
@@ -583,18 +601,44 @@ private fun ElapsedCell(session: SessionSnapshot, now: () -> Long, modifier: Mod
 }
 
 @Composable
-private fun ValueCell(label: String, value: String, modifier: Modifier) {
+private fun ValueCell(label: String, value: String, modifier: Modifier, centered: Boolean = false) {
     val colors = LocalReticleColors.current
-    BoxWithConstraints(modifier.fillMaxHeight().padding(start = 13.dp), contentAlignment = Alignment.CenterStart) {
+    BoxWithConstraints(
+        modifier
+            .fillMaxHeight()
+            .then(if (centered) Modifier.padding(horizontal = 4.dp) else Modifier.padding(start = 13.dp)),
+        contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
+    ) {
         val scale = LocalDensity.current.fontScale
-        val font = minOf(25f, maxWidth.value / (.63f * value.length * scale), maxHeight.value / (2f * scale))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val maxFont = if (centered) 32f else 25f
+        val font = minOf(maxFont, maxWidth.value / (.60f * value.length * scale), maxHeight.value / (2f * scale))
+        Column(
+            verticalArrangement = Arrangement.spacedBy(if (centered) 10.dp else 6.dp),
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
             val labelSize = minOf(10f, this@BoxWithConstraints.maxWidth.value / (label.length * .85f * scale))
-            Text(label.uppercase(), color = colors.secondaryInk, fontSize = labelSize.sp, lineHeight = (labelSize * 1.2f).sp,
-                fontWeight = FontWeight.SemiBold, letterSpacing = 1.15.sp, maxLines = 1)
-            Text(value, fontFamily = ReticleFontFamily, fontSize = font.sp, lineHeight = font.sp,
-                letterSpacing = (-1).sp, fontWeight = FontWeight(430), color = colors.ink, maxLines = 1,
-                style = TextStyle(fontFeatureSettings = "tnum"))
+            Text(
+                label.uppercase(),
+                color = colors.secondaryInk,
+                fontSize = labelSize.sp,
+                lineHeight = (labelSize * 1.2f).sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.15.sp,
+                maxLines = 1,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            )
+            Text(
+                value,
+                fontFamily = ReticleFontFamily,
+                fontSize = font.sp,
+                lineHeight = font.sp,
+                letterSpacing = (-1).sp,
+                fontWeight = FontWeight(450),
+                color = colors.ink,
+                maxLines = 1,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
         }
     }
 }

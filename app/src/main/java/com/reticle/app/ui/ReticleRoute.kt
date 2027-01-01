@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +30,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.reticle.app.ui.components.ControlFocus
+import com.reticle.app.ui.components.FocusOutline
+import com.reticle.app.ui.components.LocalControlFocus
 import com.reticle.app.ui.components.rememberReticleHaptics
 import kotlinx.coroutines.CancellationException
 import com.reticle.app.BuildConfig
@@ -188,6 +192,7 @@ fun ReticleRoute(
         onToggleHaptics = viewModel::setHapticsEnabled,
         onToggleDebugSimulator = viewModel::toggleDebugSimulator,
         onRefreshDiagnostics = viewModel::refreshDiagnostics,
+        onRefreshCameraBattery = viewModel::refreshCameraBatteryIfIdle,
         onRequestNotificationPermission = {
             viewModel.markNotificationPermissionPrompted()
             onRequestNotificationPermission()
@@ -230,6 +235,7 @@ fun ReticleNavHost(
     onRequestNotificationPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onRefreshCameraBattery: () -> Unit = {},
     onKeepDetails: (Boolean) -> Unit = {},
     history: List<HistoryEntry> = emptyList(),
     controls: ShootingControls = ShootingControls(),
@@ -304,10 +310,12 @@ fun ReticleNavHost(
     val isNetworkInterrupted = !simConnected && state.connectionSnapshot.state == ConnectionState.LOST
     val isCameraReady = isBound && state.form.discoveryResult?.ok == true && state.form.discoveryResult.readyForCapture
 
-    // Close camera menu automatically if disconnected.
-    LaunchedEffect(isBound) {
+    // Close camera menu automatically if disconnected; refresh battery % every time menu opens while connected.
+    LaunchedEffect(cameraMenuOpen, isBound) {
         if (!isBound && cameraMenuOpen) {
             cameraMenuOpen = false
+        } else if (cameraMenuOpen && isBound) {
+            onRefreshCameraBattery()
         }
     }
 
@@ -401,6 +409,9 @@ fun ReticleNavHost(
         else -> state.form.discoveryResult.cameraStatus ?: "Not ready"
     }
 
+    val formatLabel = state.form.discoveryResult?.stillQuality?.takeIf { it.isNotBlank() }
+        ?: if (state.form.rawConfirmedOnCamera) "RAW" else "—"
+
     val sessionUiState = SessionScreenUiState(
         isConnected = isBound,
         isNetworkInterrupted = isNetworkInterrupted,
@@ -409,6 +420,9 @@ fun ReticleNavHost(
         modelName = state.form.discoveryResult?.modelName.orEmpty(),
         wifiSsid = if (simConnected) "Loopback Sim" else state.connectionSnapshot.ssid.orEmpty(),
         cameraReadinessLabel = cameraReadinessLabel,
+        batteryPercent = state.form.discoveryResult?.batteryPercent,
+        batteryStatus = state.form.discoveryResult?.batteryStatus,
+        formatLabel = formatLabel,
         rawConfirmed = state.form.rawConfirmedOnCamera,
         mode = state.form.mode,
         autoRefillImmediate = state.form.autoRefillImmediate,
@@ -433,7 +447,13 @@ fun ReticleNavHost(
     }
     val predictivePopupProgress = if (motionEnabled && cameraMenuOpen) backGestureProgress else 0f
 
-    Box(modifier = modifier.fillMaxSize().background(LocalReticleColors.current.background)) {
+    val routeFocus = remember { ControlFocus() }
+    LaunchedEffect(currentDestination) {
+        routeFocus.clearImmediate()
+    }
+
+    CompositionLocalProvider(LocalControlFocus provides routeFocus) {
+        Box(modifier = modifier.fillMaxSize().background(LocalReticleColors.current.background)) {
         AnimatedContent(
             targetState = currentDestination,
             modifier = Modifier
@@ -811,6 +831,9 @@ fun ReticleNavHost(
                 onFinished = { replay = false; onOpeningFinished() },
             )
         }
+
+        FocusOutline(routeFocus)
+    }
     }
 }
 

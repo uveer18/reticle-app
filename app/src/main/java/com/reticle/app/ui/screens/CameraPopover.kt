@@ -43,10 +43,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -192,6 +195,7 @@ fun CameraPopoverOverlay(
                         Box(
                             Modifier
                                 .size(48.dp)
+                                .controlFocus(CircleShape)
                                 .clickable {
                                     haptics.button()
                                     dismiss()
@@ -233,10 +237,36 @@ fun CameraPopoverOverlay(
                                     )
                                 }
                             }
+                            // Battery indicator row (reported from Sony getEvent batteryInfo when camera exposes it)
+                            Row(
+                                Modifier.fillMaxWidth().defaultMinSize(minHeight = 37.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Battery", color = colors.ink, fontSize = 13.sp)
+                                Spacer(Modifier.weight(1f))
+                                val pct = state.batteryPercent
+                                if (pct != null) {
+                                    val low = pct <= 20 || state.batteryStatus?.contains("NearEnd", ignoreCase = true) == true
+                                    BatteryGlyph(
+                                        percent = pct,
+                                        fillColor = if (low) colors.accent else colors.ink,
+                                        outlineColor = colors.secondaryInk,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "$pct%",
+                                        color = if (low) colors.accent else colors.secondaryInk,
+                                        fontSize = 13.sp,
+                                    )
+                                } else {
+                                    Text("Not reported", color = colors.secondaryInk, fontSize = 12.sp)
+                                }
+                            }
                             Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 48.dp)
+                                    .controlFocus(RoundedCornerShape(12.dp))
                                     .toggleable(
                                         value = state.rawConfirmed,
                                         enabled = open && !state.isSessionActive && !controlsBusy,
@@ -263,6 +293,7 @@ fun CameraPopoverOverlay(
                                 Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
+                                    .controlFocus(RoundedCornerShape(13.dp))
                                     .clip(RoundedCornerShape(13.dp))
                                     .background(colors.dialRing)
                                     .clickable(enabled = open && !state.isSessionActive && !controlsBusy) {
@@ -393,6 +424,7 @@ internal fun OfflineMenu(
             Modifier
                 .fillMaxWidth()
                 .height(48.dp)
+                .controlFocus(CircleShape)
                 .clip(CircleShape)
                 .background(colors.ink)
                 .clickable(role = Role.Button) {
@@ -402,6 +434,47 @@ internal fun OfflineMenu(
             contentAlignment = Alignment.Center,
         ) {
             Text("Connect", color = colors.background, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun BatteryGlyph(
+    percent: Int,
+    fillColor: Color,
+    outlineColor: Color,
+) {
+    val clamped = percent.coerceIn(0, 100) / 100f
+    Canvas(Modifier.size(width = 22.dp, height = 11.dp)) {
+        val stroke = 1.2.dp.toPx()
+        val nubW = 2.dp.toPx()
+        val bodyW = size.width - nubW - 1.dp.toPx()
+        val bodyH = size.height
+        drawRoundRect(
+            color = outlineColor,
+            topLeft = Offset(stroke / 2f, stroke / 2f),
+            size = Size(bodyW - stroke, bodyH - stroke),
+            cornerRadius = CornerRadius(2.5.dp.toPx()),
+            style = Stroke(stroke),
+        )
+        // Terminal nub
+        val nubH = bodyH * 0.44f
+        drawRoundRect(
+            color = outlineColor,
+            topLeft = Offset(bodyW + 0.8.dp.toPx(), (bodyH - nubH) / 2f),
+            size = Size(nubW, nubH),
+            cornerRadius = CornerRadius(1.dp.toPx()),
+        )
+        // Charge level fill
+        val pad = 2.2.dp.toPx()
+        val fillMaxW = (bodyW - pad * 2f).coerceAtLeast(0f)
+        if (clamped > 0f && fillMaxW > 0f) {
+            drawRoundRect(
+                color = fillColor,
+                topLeft = Offset(pad, pad),
+                size = Size((fillMaxW * clamped).coerceAtLeast(2.dp.toPx()), (bodyH - pad * 2f).coerceAtLeast(1f)),
+                cornerRadius = CornerRadius(1.dp.toPx()),
+            )
         }
     }
 }

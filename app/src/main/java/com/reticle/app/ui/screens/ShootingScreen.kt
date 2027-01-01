@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.reticle.app.bridge.ShootingControls
 import com.reticle.app.ui.components.MechanicalWheel
 import com.reticle.app.ui.components.ReticlePrimaryPillButton
+import com.reticle.app.ui.components.controlFocus
 import com.reticle.app.ui.components.rememberReticleHaptics
 import com.reticle.app.ui.theme.LocalReticleColors
 
@@ -91,53 +93,116 @@ internal fun ShootingScreen(
                         onCommitIndex = { draft = it; allValues = false }, literalOptions = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (dirty) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(90.dp).height(52.dp).clickable(enabled = !moving) {
-                                haptics.button()
-                                draft = current
-                            }, contentAlignment = Alignment.Center) {
-                                Text("Cancel", color = colors.secondaryInk)
+                    // Fixed 56 dp slot prevents any vertical layout shift when toggling between All values and Cancel/Apply.
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (dirty) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(90.dp)
+                                        .height(48.dp)
+                                        .controlFocus(RoundedCornerShape(14.dp))
+                                        .clickable(enabled = !moving) {
+                                            haptics.button()
+                                            draft = current
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Cancel", color = colors.secondaryInk)
+                                }
+                                ReticlePrimaryPillButton(
+                                    "Apply",
+                                    { request(row.key, choices[draft]) },
+                                    Modifier.weight(1f).height(48.dp),
+                                    enabled = !moving,
+                                )
                             }
-                            ReticlePrimaryPillButton("Apply", {
-                                request(row.key, choices[draft])
-                            }, Modifier.weight(1f), enabled = !moving)
+                        } else {
+                            SettingLine(
+                                if (allValues) "Camera settings" else "All values",
+                                if (allValues) "‹" else "${row.options.size}  ›",
+                                { allValues = !allValues },
+                                !moving,
+                            )
                         }
-                    } else {
-                        SettingLine(if (allValues) "Camera settings" else "All values",
-                            if (allValues) "‹" else "${row.options.size}  ›", { allValues = !allValues }, !moving)
                     }
+                    // Visual section divider (hr) clearly separating active dial controls from the option list below
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 9.dp, vertical = 8.dp)
+                            .height(1.dp)
+                            .background(colors.ink.copy(alpha = 0.14f)),
+                    )
                 }
                 @Composable fun options(modifier: Modifier) {
                     if (allValues) {
-                        LazyColumn(modifier, state = choicesScroll) {
-                            itemsIndexed(choices) { index, value ->
-                                SettingLine(value, if (index == draft) "✓" else "", {
-                                    draft = index
-                                    allValues = false
-                                }, !moving)
+                        Column(modifier) {
+                            SectionCaption("Select ${row.title}")
+                            LazyColumn(Modifier.weight(1f), state = choicesScroll) {
+                                itemsIndexed(choices) { index, value ->
+                                    SettingLine(value, if (index == draft) "✓" else "", {
+                                        draft = index
+                                        allValues = false
+                                    }, !moving)
+                                }
                             }
                         }
                     } else {
-                        LazyColumn(modifier, state = rowsScroll) {
-                            items(controls.rows, key = { it.key }) { setting ->
-                                val active = setting.key == row.key
-                                Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 54.dp)
-                                    .clickable(enabled = !moving && !dirty) {
-                                        haptics.button()
-                                        selected = setting.key
+                        Column(modifier) {
+                            SectionCaption("Camera settings")
+                            LazyColumn(Modifier.weight(1f), state = rowsScroll) {
+                                items(controls.rows, key = { it.key }) { setting ->
+                                    val active = setting.key == row.key
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 54.dp)
+                                            .controlFocus(RoundedCornerShape(12.dp))
+                                            .clickable(enabled = !moving && !dirty) {
+                                                haptics.button()
+                                                selected = setting.key
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            setting.title,
+                                            Modifier.weight(1f),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) colors.accent else colors.ink,
+                                        )
+                                        Text(
+                                            setting.value,
+                                            Modifier.widthIn(max = 135.dp),
+                                            color = colors.secondaryInk,
+                                            fontSize = 14.sp,
+                                        )
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(setting.title, Modifier.weight(1f), fontSize = 15.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (active) colors.accent else colors.ink)
-                                    Text(setting.value, Modifier.widthIn(max = 135.dp), color = colors.secondaryInk,
-                                        fontSize = 14.sp)
+                                }
+                                item { SettingLine("Refresh", "↻", { request(null, null) }, !moving && !dirty) }
+                                item {
+                                    if (showMonitorHelp || showReviewHelp) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 9.dp, vertical = 8.dp)
+                                                .height(1.dp)
+                                                .background(colors.ink.copy(alpha = 0.12f)),
+                                        )
+                                    }
+                                    DisplayHelp(alpha7ii, showMonitorHelp, showReviewHelp)
                                 }
                             }
-                            item { SettingLine("Refresh", "↻", { request(null, null) }, !moving && !dirty) }
-                            item { DisplayHelp(alpha7ii, showMonitorHelp, showReviewHelp) }
                         }
                     }
                 }

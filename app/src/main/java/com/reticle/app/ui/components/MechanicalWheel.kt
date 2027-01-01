@@ -4,7 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -44,8 +46,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -387,7 +392,7 @@ fun MechanicalWheel(
         modifier = modifier
             .testTag("wheel_$wheelId")
             .widthIn(min = 84.dp, max = if (literalOptions) 420.dp else 110.dp)
-            .height(144.dp).clipToBounds()
+            .height(if (literalOptions) 160.dp else 144.dp).clipToBounds()
             .controlFocus()
             .onKeyEvent { event ->
                 if (!enabled || event.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -502,56 +507,164 @@ fun MechanicalWheel(
                     }
                 }
             },
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.Center,
     ) {
-        val inset = if (maxWidth < 96.dp) 7.dp else 13.dp
-        val padded = Modifier.padding(start = inset)
-        Text(label.uppercase(), padded.graphicsLayer { translationY = -25.dp.toPx() },
-            color = colors.secondaryInk, fontFamily = ReticleFontFamily, fontWeight = FontWeight.SemiBold,
-            fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 1.15.sp, maxLines = 1)
-        // Draw both sides of a detent crossing in one clipped slot. The item
-        // positions are continuous even as the nearest integer index changes.
+        val dialShape = RoundedCornerShape(18.dp)
+        val bezelPadding = if (literalOptions) 8.dp else 2.dp
         val slotWidth = maxWidth.value
-        Box(padded.fillMaxWidth().height(48.dp).graphicsLayer { translationY = 10.dp.toPx() }
-            .clipToBounds(), contentAlignment = Alignment.CenterStart) {
-            for (delta in -1..1) {
-                val distance = delta - fractionalOffset
-                if (abs(distance) >= 1f || currentIdx + delta !in minIndex..maxIndex) continue
-                if (delta != 0 && (!motionEnabled || inactiveDisplayText != null)) continue
-                val formatted = if (delta == 0) activeFormatted else formatValue(currentIdx + delta)
-                val unit = !literalOptions && formatted.endsWith("s")
-                val number = if (literalOptions) formatted else formatted.removeSuffix("s").removeSuffix(".0")
-                val font = minOf(if (number.length >= 4 && !literalOptions) 25f else 41f,
-                    (slotWidth - inset.value - if (unit) 15f else 0f) /
-                        ((if (literalOptions) .70f else .62f) * number.length.coerceAtLeast(1) * density.fontScale), 44f / density.fontScale).coerceAtLeast(1f)
-                val value = buildAnnotatedString {
-                    append(number)
-                    if (unit) withStyle(SpanStyle(fontSize = minOf(19f, font * .7f).sp, letterSpacing = (-.4).sp)) {
-                        append(" s")
+        val bezelHeight = if (literalOptions) 74.dp else 58.dp
+        val labelOffsetY = if (literalOptions) -47.dp else -37.dp
+
+        // Centered label above the dial readout
+        Text(
+            text = label.uppercase(),
+            modifier = Modifier.graphicsLayer { translationY = labelOffsetY.toPx() },
+            color = colors.secondaryInk,
+            fontFamily = ReticleFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            letterSpacing = 1.15.sp,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+
+        // Shooting controls keeps the taller grayish dial bezel; Home screen removes the gray fill/border
+        // while keeping the sleek centered readout and vertical ↕ swipe cue on the right.
+        val dialChromeModifier = if (literalOptions) {
+            Modifier
+                .clip(dialShape)
+                .background(colors.surfaceRow)
+                .border(
+                    width = 1.dp,
+                    color = colors.ink.copy(alpha = if (enabled) 0.16f else 0.07f),
+                    shape = dialShape,
+                )
+        } else {
+            Modifier
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = bezelPadding)
+                .height(bezelHeight)
+                .graphicsLayer { translationY = 5.dp.toPx() }
+                .then(dialChromeModifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Tick notches on shooting controls bezel + sleek vertical ↕ cue on right for all dials
+            Canvas(Modifier.fillMaxSize()) {
+                if (literalOptions) {
+                    val tickColor = colors.ink.copy(alpha = if (enabled) 0.14f else 0.06f)
+                    val tickStep = 10.dp.toPx()
+                    val startX = 14.dp.toPx()
+                    val endX = size.width - 24.dp.toPx()
+                    var x = startX
+                    var idx = 0
+                    while (x <= endX) {
+                        val h = if (idx % 2 == 0) 4.dp.toPx() else 2.2.dp.toPx()
+                        drawLine(tickColor, Offset(x, 1.dp.toPx()), Offset(x, 1.dp.toPx() + h), 1.dp.toPx(), StrokeCap.Round)
+                        drawLine(tickColor, Offset(x, size.height - 1.dp.toPx() - h), Offset(x, size.height - 1.dp.toPx()), 1.dp.toPx(), StrokeCap.Round)
+                        x += tickStep
+                        idx++
                     }
                 }
-                val tag = if (delta == 0) Modifier.testTag("wheel_${wheelId}_value")
-                    else Modifier.clearAndSetSemantics { }
-                Text(value, tag.graphicsLayer {
-                    translationY = if (motionEnabled) distance * 44.dp.toPx() else 0f
-                    rotationX = if (motionEnabled) -distance * 55f else 0f
-                    alpha = if (motionEnabled) 1f - abs(distance) * .85f else 1f
-                }, color = colors.ink, fontFamily = ReticleFontFamily, fontSize = font.sp, lineHeight = font.sp,
-                    fontWeight = FontWeight(430), letterSpacing = if (literalOptions) (-.035f * font).sp else (-2).sp, maxLines = 1,
-                    style = TextStyle(fontFeatureSettings = "tnum"))
+                // Sleek vertical ↕ swipe cue on the right side
+                val arrowX = size.width - (if (literalOptions) 16.dp.toPx() else 8.dp.toPx())
+                val cy = size.height / 2f
+                val halfShaft = if (literalOptions) 8.dp.toPx() else 7.dp.toPx()
+                val head = 2.8.dp.toPx()
+                val arrowColor = colors.secondaryInk.copy(alpha = if (enabled) 0.68f else 0.25f)
+                val strokeW = 1.25.dp.toPx()
+                drawLine(arrowColor, Offset(arrowX, cy - halfShaft), Offset(arrowX, cy + halfShaft), strokeW, StrokeCap.Round)
+                drawLine(arrowColor, Offset(arrowX - head, cy - halfShaft + head), Offset(arrowX, cy - halfShaft), strokeW, StrokeCap.Round)
+                drawLine(arrowColor, Offset(arrowX + head, cy - halfShaft + head), Offset(arrowX, cy - halfShaft), strokeW, StrokeCap.Round)
+                drawLine(arrowColor, Offset(arrowX - head, cy + halfShaft - head), Offset(arrowX, cy + halfShaft), strokeW, StrokeCap.Round)
+                drawLine(arrowColor, Offset(arrowX + head, cy + halfShaft - head), Offset(arrowX, cy + halfShaft), strokeW, StrokeCap.Round)
+            }
+
+            // Centered clipped readout slot (leaving room on right for the vertical ↕ cue)
+            val horizontalReserve = if (literalOptions) 28f else 15f
+            val availableWidth = (slotWidth - bezelPadding.value * 2f - horizontalReserve * 2f).coerceAtLeast(32f)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalReserve.dp)
+                    .height(if (literalOptions) 58.dp else 54.dp)
+                    .clipToBounds(),
+                contentAlignment = Alignment.Center,
+            ) {
+                for (delta in -1..1) {
+                    val distance = delta - fractionalOffset
+                    if (abs(distance) >= 1f || currentIdx + delta !in minIndex..maxIndex) continue
+                    if (delta != 0 && (!motionEnabled || inactiveDisplayText != null)) continue
+                    val formatted = if (delta == 0) activeFormatted else formatValue(currentIdx + delta)
+                    val unit = !literalOptions && formatted.endsWith("s")
+                    val number = if (literalOptions) formatted else formatted.removeSuffix("s").removeSuffix(".0")
+                    val maxFont = if (literalOptions) 40f else if (number.length >= 4) 26f else 39f
+                    val font = minOf(
+                        maxFont,
+                        (availableWidth - if (unit) 14f else 0f) /
+                            ((if (literalOptions) .62f else .56f) * number.length.coerceAtLeast(1) * density.fontScale),
+                        (if (literalOptions) 48f else 46f) / density.fontScale,
+                    ).coerceAtLeast(12f)
+                    val value = buildAnnotatedString {
+                        append(number)
+                        if (unit) {
+                            withStyle(SpanStyle(fontSize = minOf(19f, font * .64f).sp, letterSpacing = (-.3).sp)) {
+                                append(" s")
+                            }
+                        }
+                    }
+                    val tag = if (delta == 0) {
+                        Modifier.testTag("wheel_${wheelId}_value")
+                    } else {
+                        Modifier.clearAndSetSemantics { }
+                    }
+                    Text(
+                        value,
+                        tag.graphicsLayer {
+                            translationY = if (motionEnabled) distance * 42.dp.toPx() else 0f
+                            rotationX = if (motionEnabled) -distance * 55f else 0f
+                            scaleY = if (literalOptions) 1.0f else 1.06f
+                            alpha = if (motionEnabled) 1f - abs(distance) * .85f else 1f
+                        },
+                        color = colors.ink,
+                        fontFamily = ReticleFontFamily,
+                        fontSize = font.sp,
+                        lineHeight = font.sp,
+                        fontWeight = FontWeight(450),
+                        letterSpacing = if (literalOptions) (-.03f * font).sp else (-1.5).sp,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
             }
         }
+
+        // Centered previous / next neighbours above & below the dial readout
         if (inactiveDisplayText == null && neighbourAlpha > .005f) {
             val wheelHeight = maxHeight
+            val neighbourOffset = if (literalOptions) 64.dp else 56.dp
             for (direction in listOf(-1, 1)) {
                 val index = (if (direction < 0) prevIdx else nextIdx) ?: continue
                 val slot = if (direction < 0) "prev" else "next"
-                Text(formatValue(index), padded.testTag("wheel_${wheelId}_$slot").graphicsLayer {
-                    translationY = direction * (minOf(53.dp.toPx(), wheelHeight.toPx() / 2 - 12.dp.toPx())) -
-                        fractionalOffset * stepPx * .28f
-                    rotationX = if (motionEnabled) -direction * 26f else 0f
-                }, color = colors.ink.copy(alpha = neighbourAlpha), fontFamily = ReticleFontFamily,
-                    fontSize = 16.sp, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
+                Text(
+                    formatValue(index),
+                    Modifier.testTag("wheel_${wheelId}_$slot").graphicsLayer {
+                        translationY = direction * (minOf(neighbourOffset.toPx(), wheelHeight.toPx() / 2 - 10.dp.toPx())) -
+                            fractionalOffset * stepPx * .28f
+                        rotationX = if (motionEnabled) -direction * 26f else 0f
+                    },
+                    color = colors.ink.copy(alpha = neighbourAlpha),
+                    fontFamily = ReticleFontFamily,
+                    fontSize = 14.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
             }
         }
     }
