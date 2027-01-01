@@ -46,6 +46,18 @@ class DebugSonySimulator:
         self._lock = threading.Lock()
         self._remaining_40403 = 0
         self._shots = 0
+        self.settings = {
+            "IsoSpeedRate": ["AUTO", ["AUTO", "100", "200", "400", "800", "1600"]],
+            "ShutterSpeed": ["1/100", ["1/25", "1/50", "1/100", "1/200"]],
+            "FNumber": ["4.0", ["2.8", "4.0", "5.6", "8.0"]],
+            "ExposureMode": ["Manual", ["Manual", "Aperture", "Shutter"]],
+            "ExposureCompensation": [0, 6, -6, 1],
+            "FocusMode": ["AF-S", ["AF-S", "MF"]],
+            "WhiteBalance": [
+                {"whiteBalanceMode": "Auto WB", "colorTemperature": -1},
+                [{"whiteBalanceMode": name, "colorTemperatureRange": []} for name in ("Auto WB", "Daylight")],
+            ],
+        }
         self._status = "IDLE"
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -64,7 +76,7 @@ class DebugSonySimulator:
                 req = json.loads(raw.decode("utf-8"))
                 method = req.get("method", "")
                 req_id = req.get("id", 1)
-                resp = sim._handle_rpc(method, req_id)
+                resp = sim._handle_rpc(method, req_id, req.get("params", []))
                 body = json.dumps(resp).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -95,7 +107,19 @@ class DebugSonySimulator:
             self._thread.join(timeout=2.0)
             self._thread = None
 
-    def _handle_rpc(self, method: str, req_id: int) -> dict[str, Any]:
+    def _handle_rpc(self, method: str, req_id: int, params=None) -> dict[str, Any]:
+        for suffix, values in self.settings.items():
+            if method == "getAvailable" + suffix:
+                return {"id": req_id, "result": values}
+            if method == "set" + suffix and params:
+                with self._lock:
+                    if self._status != "IDLE":
+                        return {"id": req_id, "error": [1, "Busy"]}
+                    if suffix == "WhiteBalance":
+                        values[0] = {"whiteBalanceMode": params[0], "colorTemperature": params[2]}
+                    else:
+                        values[0] = params[0]
+                return {"id": req_id, "result": [0]}
         if method == "getApplicationInfo":
             return {"id": req_id, "result": ["Smart Remote Control SIM/1.0", "2.1.4"]}
         if method == "getVersions":
@@ -105,10 +129,11 @@ class DebugSonySimulator:
         if method == "getAvailableApiList":
             return {
                 "id": req_id,
-                "result": [["getApplicationInfo", "getVersions", "getMethodTypes", "getAvailableApiList", "getEvent", "actTakePicture", "awaitTakePicture", "getShutterSpeed"]],
+                "result": [["getApplicationInfo", "getVersions", "getMethodTypes", "getAvailableApiList", "getEvent", "actTakePicture", "awaitTakePicture", "getShutterSpeed",
+                            *[prefix + name for name in self.settings for prefix in ("getAvailable", "set")]]],
             }
         if method == "getShutterSpeed":
-            return {"id": req_id, "result": ["1/100"]}
+            return {"id": req_id, "result": [self.settings["ShutterSpeed"][0]]}
         if method == "startRecMode":
             with self._lock:
                 self._status = "IDLE"
@@ -126,7 +151,7 @@ class DebugSonySimulator:
                     {"type": "availableApiList", "names": apis},
                     {"type": "cameraStatus", "cameraStatus": status},
                     {"type": "shootMode", "currentShootMode": "still"},
-                    {"type": "shutterSpeed", "currentShutterSpeed": "1/100"},
+                    {"type": "shutterSpeed", "currentShutterSpeed": self.settings["ShutterSpeed"][0]},
                     [{"type": "storageInformation", "storageID": "Memory Card 1" if storage == "Normal" else storage, "status": storage, "recordTarget": storage == "Normal", "numberOfRecordableImages": 500 if storage == "Normal" else 0}],
                 ],
             }

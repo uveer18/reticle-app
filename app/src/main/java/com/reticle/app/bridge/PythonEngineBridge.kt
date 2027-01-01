@@ -50,7 +50,18 @@ interface BridgeSessionHandle {
     fun awaitTermination(timeoutMs: Long): Boolean
 }
 
+data class ShootingControl(val key: String, val title: String, val value: String, val options: List<String>)
+data class ShootingControls(
+    val rows: List<ShootingControl> = emptyList(),
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
 interface PythonEngineBridge {
+    fun cameraControls(camera: CameraDiscoveryResult, localIpv4: String?, key: String?, selection: String?,
+        current: java.util.concurrent.Callable<Boolean>): ShootingControls =
+        ShootingControls(error = "Camera controls unavailable.")
+
     fun initializeRuntime(): RuntimeDiagnostics
     fun discoverAndVerify(
         localIpv4: String?,
@@ -145,6 +156,27 @@ class ChaquopyEngineBridge(
             isSimulated,
         ).toString()
         return SnapshotParser.parseDiscoveryResult(rawJson)
+    }
+
+    override fun cameraControls(
+        camera: CameraDiscoveryResult,
+        localIpv4: String?,
+        key: String?,
+        selection: String?,
+        current: java.util.concurrent.Callable<Boolean>,
+    ): ShootingControls {
+        initializeRuntime()
+        val json = JSONObject(Python.getInstance().getModule("reticle_android.camera_settings")
+            .callAttr("controls_json", camera.endpoint, localIpv4, camera.isSimulated, camera.udn,
+                current, key, selection).toString())
+        val rows = json.optJSONArray("controls")
+        val controls = List(rows?.length() ?: 0) { i ->
+            val row = requireNotNull(rows).getJSONObject(i)
+            val values = row.getJSONArray("options")
+            ShootingControl(row.getString("key"), row.getString("title"), row.getString("value"),
+                List(values.length()) { values.getString(it) })
+        }
+        return ShootingControls(controls, error = if (json.isNull("error")) null else json.getString("error"))
     }
 
     override fun startSession(

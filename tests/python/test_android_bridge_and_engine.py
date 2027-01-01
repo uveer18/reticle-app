@@ -262,6 +262,50 @@ class EngineRegressionTests(unittest.TestCase):
 class AndroidBridgeIntegrationTests(unittest.TestCase):
     """End-to-end deterministic tests for Android bridge, recovery, and simulator."""
 
+    def test_idle_shooting_controls_use_live_values_and_never_fire(self):
+        from reticle_android.camera_settings import controls_json
+
+        class Guard:
+            active = True
+
+            def call(self):
+                return self.active
+
+        guard = Guard()
+        sim = DebugSonySimulator()
+        endpoint = sim.start()
+        self.addCleanup(sim.stop)
+
+        def request(key=None, value=None):
+            return json.loads(controls_json(endpoint, None, True, None, guard, key, value))
+
+        self.assertEqual(7, len(request()["controls"]))
+        for key, value in [("iso", "400"), ("shutter", "1/25"), ("aperture", "f/5.6"),
+                           ("wb", "Daylight"), ("ev", "+0.7 EV"), ("focus", "MF"), ("exposure", "Aperture")]:
+            result = request(key, value)
+            self.assertIsNone(result["error"])
+            self.assertEqual(value, next(r["value"] for r in result["controls"] if r["key"] == key))
+        # Add camera capabilities after connection, including numeric and string values.
+        sim.settings["IsoSpeedRate"][1].append("12800")
+        sim.settings["AutoReview"] = [2, [0, 2, 10]]
+        sim.settings["FinderMonitor"] = ["Auto", ["Auto", "Viewfinder", "Monitor"]]
+        sim.settings["WhiteBalance"][1].append(
+            {"whiteBalanceMode": "Color Temperature", "colorTemperatureRange": [9900, 2500, 100]})
+        rows = {r["key"]: r for r in request()["controls"]}
+        self.assertEqual("12800", rows["iso"]["options"][-1])
+        self.assertIn("9900 K", rows["wb"]["options"])
+        self.assertIsNone(request("review", "0")["error"])
+        self.assertEqual(0, sim.settings["AutoReview"][0])
+        self.assertIsNone(request("finder", "Viewfinder")["error"])
+        sim.settings.pop("FinderMonitor")
+        self.assertTrue(request("finder", "Auto")["error"])
+        self.assertTrue(request("iso", "999")["error"])
+        self.assertTrue(request("actTakePicture", "0")["error"])
+        guard.active = False
+        self.assertTrue(request("iso", "800")["error"])
+        self.assertEqual("400", sim.settings["IsoSpeedRate"][0])
+        self.assertEqual(0, sim._shots)
+
     def test_runtime_info_and_debug_simulator_session(self) -> None:
         info = json.loads(runtime_info_json())
         self.assertEqual(info["maxSessionFrames"], 9999)

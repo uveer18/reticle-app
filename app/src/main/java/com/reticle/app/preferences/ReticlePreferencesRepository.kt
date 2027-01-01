@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Lightweight preference store strictly limited to appearance, motion, and haptics.
+ * Lightweight preference store for appearance, feedback and capture UI defaults.
  *
  * Never stores camera Wi-Fi credentials or capture journal truth.
  */
@@ -41,6 +41,10 @@ class ReticlePreferencesRepository(
         update { it.copy(hapticsEnabled = enabled) }
     }
 
+    fun setKeepDetails(enabled: Boolean) = update { it.copy(keepDetailsExpanded = enabled) }
+
+    fun setAutoQueue(enabled: Boolean) = update { it.copy(autoQueue = enabled) }
+
     private fun update(transform: (AppearancePreferences) -> AppearancePreferences) {
         val next = transform(_preferences.value)
         _preferences.value = next
@@ -50,6 +54,8 @@ class ReticlePreferencesRepository(
             putInt(KEY_CUSTOM_ACCENT, next.customAccentArgb)
             putBoolean(KEY_MOTION_ENABLED, next.motionEnabled)
             putBoolean(KEY_HAPTICS_ENABLED, next.hapticsEnabled)
+            putBoolean(KEY_KEEP_DETAILS, next.keepDetailsExpanded)
+            putBoolean(KEY_AUTO_QUEUE, next.autoQueue)
             apply()
         }
     }
@@ -71,6 +77,8 @@ class ReticlePreferencesRepository(
             customAccentArgb = customColor or (0xFF shl 24),
             motionEnabled = motion,
             hapticsEnabled = haptics,
+            keepDetailsExpanded = prefs.getBoolean(KEY_KEEP_DETAILS, false),
+            autoQueue = prefs.getBoolean(KEY_AUTO_QUEUE, true),
         )
     }
 
@@ -80,6 +88,8 @@ class ReticlePreferencesRepository(
         private const val KEY_ACCENT_MODE = "accent_mode"
         private const val KEY_CUSTOM_ACCENT = "custom_accent_argb"
         private const val KEY_MOTION_ENABLED = "motion_enabled"
+        private const val KEY_KEEP_DETAILS = "keep_details"
+        private const val KEY_AUTO_QUEUE = "auto_queue"
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
 
         fun create(context: Context): ReticlePreferencesRepository {

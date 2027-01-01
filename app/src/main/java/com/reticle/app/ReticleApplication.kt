@@ -12,6 +12,7 @@ import com.reticle.app.pairing.NfcPairingHandler
 import com.reticle.app.pairing.QrScannerCoordinator
 import com.reticle.app.preferences.ReticlePreferencesRepository
 import com.reticle.app.service.SessionCoordinator
+import com.reticle.app.service.SessionHistory
 
 /**
  * Single-process application container wiring Reticle's Phase 3A subsystems.
@@ -28,6 +29,8 @@ open class ReticleApplication : Application() {
     lateinit var pythonBridge: PythonEngineBridge
         private set
     lateinit var notificationController: SessionNotificationController
+        private set
+    lateinit var history: SessionHistory
         private set
     lateinit var sessionCoordinator: SessionCoordinator
         private set
@@ -60,7 +63,10 @@ open class ReticleApplication : Application() {
             appContext = this,
             diagnosticLog = diagnosticLog,
         )
+        history = SessionHistory(this)
         sessionCoordinator = SessionCoordinator(
+            clockMs = android.os.SystemClock::elapsedRealtime,
+            record = history::record,
             connectionManager = connectionManager,
             pythonBridge = pythonBridge,
             diagnosticLog = diagnosticLog,

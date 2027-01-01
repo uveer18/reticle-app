@@ -47,6 +47,8 @@ class SessionCoordinator(
     private val connectionManager: CameraConnectionManager,
     private val pythonBridge: PythonEngineBridge,
     private val diagnosticLog: DiagnosticLog,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val record: (HistoryEntry) -> Unit = {},
 ) : ConnectionEventListener {
 
     private val lock = Any()
@@ -56,6 +58,18 @@ class SessionCoordinator(
 
     private val _sessionSnapshot = MutableStateFlow(SessionSnapshot())
     val sessionSnapshot: StateFlow<SessionSnapshot> = _sessionSnapshot.asStateFlow()
+
+    private var startEpochMs = 0L
+    private var startElapsedMs = 0L
+    private var finishedMs: Long? = null
+
+    // Caller holds lock. Freeze on the first terminal snapshot, even if worker cleanup is slow.
+    private fun timed(snapshot: SessionSnapshot): SessionSnapshot {
+        val time = finishedMs ?: clockMs()
+        if (snapshot.isTerminal) finishedMs = time
+        return snapshot.copy(startedElapsedMs = startElapsedMs,
+            elapsedSeconds = (time - startElapsedMs).coerceAtLeast(0L) / 1000.0)
+    }
 
     private var activeSessionId: String? = null
     private var activeHandle: BridgeSessionHandle? = null
@@ -139,6 +153,12 @@ class SessionCoordinator(
             _serviceState.value = ForegroundServiceState.STARTING
             activeSessionId = sessionId
             activeConfig = config
+            startEpochMs = System.currentTimeMillis()
+            startElapsedMs = clockMs()
+            finishedMs = null
+            _sessionSnapshot.value = SessionSnapshot(sessionId = sessionId, sessionState = "INITIALIZING",
+                mode = config.mode, targetFrames = config.targetFrames, isSimulated = simulated,
+                startedElapsedMs = startElapsedMs)
             ownsNetworkLease = false
             startedSimulatorForSession = false
             host = hostCallbacks
@@ -230,13 +250,11 @@ class SessionCoordinator(
             return sessionId
         } catch (t: Throwable) {
             diagnosticLog.error(TAG, "Session $sessionId failed in STARTING: ${t.message}")
-            _sessionSnapshot.value = SessionSnapshot(
-                sessionId = sessionId,
-                sessionState = "TERMINATED",
-                targetFrames = config.targetFrames,
-                lastError = t.message ?: "Failed to start capture session",
-                isSimulated = simulated,
-            )
+            synchronized(lock) {
+                if (activeSessionId != sessionId) return null
+                _sessionSnapshot.value = timed(_sessionSnapshot.value.copy(sessionState = "TERMINATED",
+                    lastError = t.message ?: "Failed to start capture session"))
+            }
             beginTeardown(sessionId, reason = t.message ?: "Startup failure", cancelWorker = false)
             return null
         }
@@ -325,11 +343,15 @@ class SessionCoordinator(
 
     // ---- Worker callbacks
 
-    private fun onEngineSnapshot(sessionId: String, snapshot: SessionSnapshot) {
+    private fun onEngineSnapshot(sessionId: String, incoming: SessionSnapshot) {
         val host: ServiceHostCallbacks?
-        val previous = _sessionSnapshot.value
+        val previous: SessionSnapshot
+        val snapshot: SessionSnapshot
         synchronized(lock) {
-            if (activeSessionId != sessionId) return
+            if (activeSessionId != sessionId || finishedMs != null) return
+            previous = _sessionSnapshot.value
+            snapshot = timed(incoming.copy(sessionId = sessionId))
+            _sessionSnapshot.value = snapshot
             host = hostCallbacks
         }
         if (snapshot.finalizedFrames != previous.finalizedFrames ||
@@ -356,19 +378,20 @@ class SessionCoordinator(
                     "elapsed=${s.elapsedSeconds}s raw=${s.rawValidationStatus} reason=${s.terminationReason}",
             )
         }
-        _sessionSnapshot.value = snapshot
         host?.onSessionSnapshot(snapshot)
     }
 
     private fun onWorkerFinished(sessionId: String, finalSnapshot: SessionSnapshot?, error: Throwable?) {
-        val resolvedSnapshot = finalSnapshot ?: _sessionSnapshot.value.copy(
-            sessionId = sessionId,
-            sessionState = "TERMINATED",
-            lastError = error?.message ?: _sessionSnapshot.value.lastError,
-        )
-        _sessionSnapshot.value = resolvedSnapshot
-
-        val host = synchronized(lock) { hostCallbacks }
+        val resolvedSnapshot: SessionSnapshot
+        val host = synchronized(lock) {
+            if (activeSessionId != sessionId) return
+            val last = finalSnapshot ?: _sessionSnapshot.value
+            resolvedSnapshot = timed(last.copy(sessionId = sessionId,
+                sessionState = if (last.isTerminal) last.sessionState else "TERMINATED",
+                lastError = error?.message ?: last.lastError))
+            _sessionSnapshot.value = resolvedSnapshot
+            hostCallbacks
+        }
         host?.onSessionSnapshot(resolvedSnapshot)
 
         beginTeardown(
@@ -379,6 +402,7 @@ class SessionCoordinator(
     }
 
     private fun beginTeardown(sessionId: String, reason: String, cancelWorker: Boolean) {
+        val entry: HistoryEntry
         val handleToCancel: BridgeSessionHandle?
         val releaseLease: Boolean
         val stopSim: Boolean
@@ -393,6 +417,10 @@ class SessionCoordinator(
             ownsNetworkLease = false
             stopSim = startedSimulatorForSession
             startedSimulatorForSession = false
+            val config = activeConfig ?: return
+            val last = _sessionSnapshot.value
+            if (!last.isTerminal) _sessionSnapshot.value = timed(last.copy(sessionState = "TERMINATED"))
+            entry = HistoryEntry(startEpochMs, config, _sessionSnapshot.value)
             activeHandle = null
             activeConfig = null
             host = hostCallbacks
@@ -421,6 +449,9 @@ class SessionCoordinator(
             }
         }
         diagnosticLog.info(TAG, "Session $sessionId teardown complete -> STOPPED ($reason)")
+        runCatching { record(entry) }.onFailure {
+            diagnosticLog.error(TAG, "Could not store session history: ${it.message}")
+        }
         host?.onServiceStopped()
     }
 

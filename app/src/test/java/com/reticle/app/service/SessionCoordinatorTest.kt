@@ -132,6 +132,34 @@ class SessionCoordinatorTest {
     private val creds = PairingCredentials("DIRECT-a7m2", "Password1234", PairingSource.MANUAL)
 
     @Test
+    fun elapsedIncludesWaitsAndFreezesOnFirstTerminalEvent() {
+        val net = FakeNetAdapter()
+        val manager = CameraConnectionManager(net, DiagnosticLog())
+        val bridge = FakeBridge()
+        val history = mutableListOf<HistoryEntry>()
+        var now = 450L
+        val coordinator = SessionCoordinator(manager, bridge, DiagnosticLog(), { now }, { history.add(it) })
+        coordinator.attachHost(FakeHost())
+        manager.connectForPairing(creds)
+        net.lastCallback!!.onAvailable("NET-1")
+        val id = coordinator.startSession(SessionConfig(targetFrames = 3, rawConfirmedOnCamera = true))
+        assertNotNull(id)
+        assertEquals(450L, coordinator.sessionSnapshot.value.startedElapsedMs)
+        now += 13500L
+        bridge.onSnapshotFn!!(SessionSnapshot(sessionState = "RUNNING", elapsedSeconds = 1.0))
+        assertEquals(13.5, coordinator.sessionSnapshot.value.elapsedSeconds, 0.001)
+        now += 7000L
+        bridge.onSnapshotFn!!(SessionSnapshot(sessionState = "COMPLETED"))
+        now += 4500L
+        bridge.completeCurrent()
+        bridge.completeCurrent("TERMINATED")
+        assertEquals(20.5, coordinator.sessionSnapshot.value.elapsedSeconds, 0.001)
+        assertEquals(20500L, history.single().durationMs)
+        assertEquals(3, history.single().acknowledged)
+        assertEquals(id, history.single().id)
+    }
+
+    @Test
     fun rejectsDuplicateStartsAndIgnoresStaleNotificationActions() {
         val netAdapter = FakeNetAdapter()
         val connMgr = CameraConnectionManager(netAdapter, DiagnosticLog())

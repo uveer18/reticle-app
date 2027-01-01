@@ -195,6 +195,7 @@ data class SessionSnapshot(
     val isSimulated: Boolean = false,
     val lastError: String? = null,
     val traceCount: Int = 0,
+    val startedElapsedMs: Long? = null,
     val updatedAtEpochMs: Long = 0L,
 ) {
     val isTerminal: Boolean
@@ -225,6 +226,8 @@ data class AppearancePreferences(
     val customAccentArgb: Int = DEFAULT_ACCENT_ARGB,
     val motionEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
+    val keepDetailsExpanded: Boolean = false,
+    val autoQueue: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_ACCENT_ARGB: Int = 0xFFED2024.toInt()
