@@ -25,6 +25,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -45,6 +47,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.reticle.app.model.AppearancePreferences
 import com.reticle.app.model.ThemeMode
+import com.reticle.app.bridge.ShootingControl
+import com.reticle.app.bridge.ShootingControls
+import com.reticle.app.ui.screens.ShootingScreen
 import com.reticle.app.ui.components.MechanicalWheel
 import com.reticle.app.ui.components.ReticleHorizontalSlider
 import com.reticle.app.ui.components.ReticleSwitch
@@ -81,6 +86,28 @@ class MechanicalWheelAndControlsTest {
         override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
             ticks += 1
         }
+    }
+
+    @Test
+    fun cameraWheelUsesLiveCandidatesAndOnlyAppliesExplicitly() {
+        val changes = mutableListOf<Pair<String?, String?>>()
+        val controls = ShootingControls(listOf(
+            ShootingControl("iso", "ISO", "AUTO", listOf("AUTO", "250", "12800")),
+            ShootingControl("aperture", "Aperture", "f/4.0", listOf("f/4.0", "f/5.6")),
+        ))
+        composeRule.setContent {
+            ReticleTheme(AppearancePreferences(themeMode = ThemeMode.DARK)) {
+                ShootingScreen(controls, true, { key, value -> changes.add(key to value) }, {})
+            }
+        }
+        composeRule.onNodeWithTag("wheel_shoot_iso").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        composeRule.onNodeWithText("12800").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("All values").performClick()
+        composeRule.onNode(hasText("250") and hasClickAction()).performClick()
+        assertEquals(0, changes.size)
+        composeRule.onNodeWithText("Apply").performClick()
+        assertEquals(listOf("iso" to "250"), changes)
     }
 
     @Test

@@ -542,8 +542,10 @@ class SessionUiBehaviorTest {
     fun settingsThemeChangeAndRotationDuringActiveCapturePreserveSession() {
         composeRule.mainClock.autoAdvance = false
         val app = testApp()
+        var time = 16_400L
         val activeSnap = SessionSnapshot(
             sessionId = "S-rot-1",
+            startedElapsedMs = 5_400L,
             sessionState = "RUNNING",
             engineState = "IDLE",
             mode = CaptureMode.INTERVAL,
@@ -604,7 +606,7 @@ class SessionUiBehaviorTest {
                     onRefreshDiagnostics = {},
                     onRequestNotificationPermission = {},
                     onOpenAppSettings = {},
-                    nowProvider = { 16_400L },
+                    nowProvider = { time },
                 )
             }
         }
@@ -614,23 +616,32 @@ class SessionUiBehaviorTest {
         composeRule.onNodeWithText("38").assertIsDisplayed()
         composeRule.onNodeWithText("3.6s").assertIsDisplayed()
 
+        composeRule.onNodeWithText("00:11").assertIsDisplayed()
+        time += 1000L
+        composeRule.mainClock.advanceTimeBy(1100L)
+        composeRule.onNodeWithText("00:12").assertIsDisplayed()
+        composeRule.onNodeWithText("38").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Settings").performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.mainClock.autoAdvance = true
         composeRule.onNodeWithText("Appearance").performClick()
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.onNodeWithText("Dark").performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         assertEquals(ThemeMode.DARK, prefs.themeMode)
 
         composeRule.onNodeWithText("‹ Back").performClick()
-        composeRule.mainClock.advanceTimeBy(250L)
-        composeRule.onNodeWithText("‹ Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(250L)
 
         // Same live session progress & countdown preserved seamlessly in Dark mode (`28 · Dark capture`)
         composeRule.onNodeWithText("38").assertIsDisplayed()
-        composeRule.onNodeWithText("3.6s").assertIsDisplayed()
+        composeRule.onNodeWithText("2.6s").assertIsDisplayed()
         composeRule.onNodeWithText("Stop").assertIsDisplayed()
 
         // Verify Activity recreation during active capture preserves single coordinator without releasing Wi-Fi
