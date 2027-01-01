@@ -458,6 +458,11 @@ fun ReticleNavHost(
     LaunchedEffect(currentDestination) {
         routeFocus.clearImmediate()
     }
+    LaunchedEffect(cameraMenuOpen) {
+        if (!cameraMenuOpen) {
+            routeFocus.clearImmediate()
+        }
+    }
 
     CompositionLocalProvider(LocalControlFocus provides routeFocus) {
         Box(modifier = modifier.fillMaxSize().background(LocalReticleColors.current.background)) {

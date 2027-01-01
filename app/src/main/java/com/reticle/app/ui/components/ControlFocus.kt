@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -66,12 +67,17 @@ internal val LocalControlFocus = compositionLocalOf<ControlFocus?> { null }
 /**
  * Observes press/hover/focus without consuming the pointer stream (safe on wheels & buttons).
  */
-internal fun Modifier.controlFocus(shape: Shape = RoundedCornerShape(16.dp)) = composed {
+internal fun Modifier.controlFocus(
+    shape: Shape = RoundedCornerShape(16.dp),
+    enabled: Boolean = true,
+) = composed {
     val focus = LocalControlFocus.current ?: return@composed this
     val token = remember { Any() }
+    val isEnabled by rememberUpdatedState(enabled)
     var bounds by remember { mutableStateOf(Rect.Zero) }
 
     fun activate(isPressed: Boolean) {
+        if (!isEnabled) return
         if (bounds.width <= 0f || bounds.height <= 0f) return
         focus.bounds = bounds
         focus.shape = shape
@@ -125,6 +131,7 @@ internal fun FocusOutline(focus: ControlFocus) {
     val rect = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
     val alpha = remember { Animatable(0f) }
     val clarity = remember { Animatable(0f) }
+    var trackedOwner by remember { mutableStateOf<Any?>(null) }
 
     val activeOwner = focus.owner
     val isPressed = focus.pressed
@@ -132,7 +139,8 @@ internal fun FocusOutline(focus: ControlFocus) {
 
     LaunchedEffect(activeOwner, isPressed, epoch, motion) {
         if (activeOwner == null) {
-            // New page/screen opened or target disposed: clear immediately.
+            // New page/screen opened, popup closed, or target disposed: clear immediately.
+            trackedOwner = null
             alpha.snapTo(0f)
             clarity.snapTo(0f)
             return@LaunchedEffect
@@ -140,7 +148,10 @@ internal fun FocusOutline(focus: ControlFocus) {
         val targetBounds = focus.bounds
         if (targetBounds.width <= 0f || targetBounds.height <= 0f) return@LaunchedEffect
 
-        if (alpha.value <= 0.02f) {
+        val switchedOwner = trackedOwner !== activeOwner
+        trackedOwner = activeOwner
+
+        if (alpha.value <= 0.02f || !switchedOwner) {
             rect.snapTo(targetBounds)
         } else {
             launch {
@@ -171,17 +182,15 @@ internal fun FocusOutline(focus: ControlFocus) {
     }
 
     LaunchedEffect(focus.bounds) {
-        if (focus.owner != null && alpha.value > 0.02f && focus.bounds.width > 0f) {
-            rect.animateTo(
-                focus.bounds,
-                tween(if (motion) 90 else 0, easing = CubicBezierEasing(.15f, .9f, .2f, 1f)),
-            )
+        val currentOwner = focus.owner
+        if (currentOwner != null && currentOwner === trackedOwner && alpha.value > 0.02f && focus.bounds.width > 0f) {
+            rect.snapTo(focus.bounds)
         }
     }
 
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
-        if (alpha.value > 0.005f) {
+        if (focus.owner != null && alpha.value > 0.005f) {
             with(LocalDensity.current) {
                 val r = rect.value
                 val blurDp = (7f * (1f - clarity.value)).dp

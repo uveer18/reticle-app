@@ -84,15 +84,20 @@ internal fun ShootingScreen(
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxHeight < 390.dp
                 @Composable fun dial() {
-                    MechanicalWheel(
-                        wheelId = "shoot_${row.key}", label = row.title, selectedIndex = draft,
-                        minIndex = 0, maxIndex = choices.lastIndex, formatValue = choices::get,
-                        activeWheelId = "shoot_${row.key}",
-                        previewEpoch = epoch, enabled = choices.size > 1,
-                        onActivate = { epoch++ }, onMovingChange = { moving = it },
-                        onCommitIndex = { draft = it; allValues = false }, literalOptions = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Box(
+                        Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MechanicalWheel(
+                            wheelId = "shoot_${row.key}", label = row.title, selectedIndex = draft,
+                            minIndex = 0, maxIndex = choices.lastIndex, formatValue = choices::get,
+                            activeWheelId = "shoot_${row.key}",
+                            previewEpoch = epoch, enabled = choices.size > 1,
+                            onActivate = { epoch++ }, onMovingChange = { moving = it },
+                            onCommitIndex = { draft = it; allValues = false }, literalOptions = true,
+                            modifier = Modifier.fillMaxWidth(0.90f),
+                        )
+                    }
                     // Fixed 56 dp slot prevents any vertical layout shift when toggling between All values and Cancel/Apply.
                     Box(
                         Modifier
@@ -149,10 +154,36 @@ internal fun ShootingScreen(
                             SectionCaption("Select ${row.title}")
                             LazyColumn(Modifier.weight(1f), state = choicesScroll) {
                                 itemsIndexed(choices) { index, value ->
-                                    SettingLine(value, if (index == draft) "✓" else "", {
-                                        draft = index
-                                        allValues = false
-                                    }, !moving)
+                                    val isSelected = index == draft
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 54.dp)
+                                            .controlFocus(RoundedCornerShape(12.dp))
+                                            .clickable(enabled = !moving) {
+                                                haptics.button()
+                                                draft = index
+                                                allValues = false
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            value,
+                                            Modifier.weight(1f),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) colors.accent else colors.ink,
+                                        )
+                                        if (isSelected) {
+                                            Text(
+                                                "✓",
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.accent,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

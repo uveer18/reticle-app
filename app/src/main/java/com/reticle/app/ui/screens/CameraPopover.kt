@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reticle.app.BuildConfig
+import com.reticle.app.ui.components.LocalControlFocus
 import com.reticle.app.ui.components.ReticleAnimatedCheck
 import com.reticle.app.ui.components.controlFocus
 import com.reticle.app.ui.components.glassFilter
@@ -91,7 +93,19 @@ fun CameraPopoverOverlay(
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
     val haptics = rememberReticleHaptics()
+    val focus = LocalControlFocus.current
     val open = state.cameraMenuOpen
+
+    // Clear focus border immediately before the popup begins closing or predictive-back dismissing.
+    LaunchedEffect(open, predictiveDismissProgress > 0.01f) {
+        if (!open || predictiveDismissProgress > 0.01f) {
+            focus?.clearImmediate()
+        }
+    }
+    fun dismissClean() {
+        focus?.clearImmediate()
+        dismiss()
+    }
 
     val openProgress by animateFloatAsState(
         targetValue = if (open) 1f else 0f,
@@ -135,7 +149,7 @@ fun CameraPopoverOverlay(
                         onClickLabel = "Close camera menu",
                         onClick = {
                             haptics.button()
-                            dismiss()
+                            dismissClean()
                         },
                     ),
             )
@@ -195,10 +209,10 @@ fun CameraPopoverOverlay(
                         Box(
                             Modifier
                                 .size(48.dp)
-                                .controlFocus(CircleShape)
+                                .controlFocus(CircleShape, enabled = open)
                                 .clickable {
                                     haptics.button()
-                                    dismiss()
+                                    dismissClean()
                                 }
                                 .semantics { contentDescription = "Close camera menu" },
                             contentAlignment = Alignment.Center,
@@ -266,7 +280,7 @@ fun CameraPopoverOverlay(
                                 Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 48.dp)
-                                    .controlFocus(RoundedCornerShape(12.dp))
+                                    .controlFocus(RoundedCornerShape(12.dp), enabled = open)
                                     .toggleable(
                                         value = state.rawConfirmed,
                                         enabled = open && !state.isSessionActive && !controlsBusy,
@@ -293,11 +307,12 @@ fun CameraPopoverOverlay(
                                 Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
-                                    .controlFocus(RoundedCornerShape(13.dp))
+                                    .controlFocus(RoundedCornerShape(13.dp), enabled = open)
                                     .clip(RoundedCornerShape(13.dp))
                                     .background(colors.dialRing)
                                     .clickable(enabled = open && !state.isSessionActive && !controlsBusy) {
                                         haptics.button()
+                                        focus?.clearImmediate()
                                         disconnect()
                                     },
                                 contentAlignment = Alignment.Center,
@@ -326,7 +341,7 @@ fun CameraPopoverOverlay(
                 .controlFocus()
                 .clickable(role = Role.Button) {
                     haptics.button()
-                    if (open) dismiss() else if (!state.isConnected) pair() else toggle()
+                    if (open) dismissClean() else if (!state.isConnected) pair() else toggle()
                 }
                 .semantics {
                     contentDescription = if (state.isConnected) {
