@@ -1,15 +1,22 @@
 package com.reticle.app.ui.screens
 
 import android.graphics.Color as AndroidColor
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,14 +24,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -36,7 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,38 +54,37 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reticle.app.BuildConfig
-import com.reticle.app.diagnostics.DiagnosticEntry
 import com.reticle.app.model.AccentMode
 import com.reticle.app.model.AppearancePreferences
-import com.reticle.app.model.NotificationDeliveryStatus
-import com.reticle.app.model.RuntimeDiagnostics
+import com.reticle.app.model.ForegroundServiceState
 import com.reticle.app.model.ThemeMode
 import com.reticle.app.service.HistoryEntry
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import java.text.DateFormat
-import java.util.Date
 import com.reticle.app.ui.components.ReticleAnimatedCheck
-import com.reticle.app.ui.components.ReticleBackHeader
 import com.reticle.app.ui.components.ReticleHorizontalSlider
 import com.reticle.app.ui.components.ReticlePillRow
-import com.reticle.app.ui.components.ReticlePrimaryPillButton
 import com.reticle.app.ui.components.ReticleSwitch
 import com.reticle.app.ui.components.ReticleTextAction
+import com.reticle.app.ui.components.rememberReticleHaptics
+import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
 import com.reticle.app.ui.theme.ReticleRed
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun SettingsScreen(
     preferences: AppearancePreferences,
-    onOpenAppearance: () -> Unit,
+    onOpenAppearance: () -> Unit = {},
+    onSelectTheme: (ThemeMode) -> Unit = {},
     onToggleMotion: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     sessionActive: Boolean = false,
     autoQueue: Boolean = preferences.autoQueue,
+    useDebugSimulator: Boolean = false,
+    onToggleDebugSimulator: (Boolean) -> Unit = {},
     onQueue: (Boolean) -> Unit = {},
     onKeep: (Boolean) -> Unit = {},
     onAccent: (AccentMode) -> Unit = {},
@@ -87,95 +94,333 @@ fun SettingsScreen(
     onHistory: () -> Unit = {},
 ) {
     val colors = LocalReticleColors.current
-    Column(modifier.fillMaxSize().background(colors.background).statusBarsPadding()
-        .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 16.dp)) {
+    val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
+    var appearanceExpanded by remember { mutableStateOf(false) }
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (appearanceExpanded) 90f else 0f,
+        animationSpec = tween(durationMillis = if (motionEnabled) 200 else 0),
+        label = "appearance chevron",
+    )
+
+    val themeSummary = when (preferences.themeMode) {
+        ThemeMode.SYSTEM -> "System"
+        ThemeMode.LIGHT -> "Light"
+        ThemeMode.DARK -> "Dark"
+    }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+    ) {
         SettingsHeading("Settings", onBack)
-        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clickable(onClick = onOpenAppearance).padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("Appearance", Modifier.weight(1f), fontSize = 11.sp, color = colors.secondaryInk,
-                letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium)
-            Text("›", color = colors.secondaryInk, fontSize = 21.sp)
+
+        // Expandable Appearance section (Theme / Dark mode options + Accent completely inside Settings)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 56.dp)
+                .clickable(role = Role.Button) {
+                    haptics.button()
+                    appearanceExpanded = !appearanceExpanded
+                }
+                .padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Appearance",
+                Modifier.weight(1f),
+                fontSize = 15.sp,
+                color = colors.ink,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                themeSummary,
+                color = colors.secondaryInk,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(end = 10.dp),
+            )
+            Text(
+                "›",
+                color = colors.secondaryInk,
+                fontSize = 21.sp,
+                modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+            )
         }
-        val material = if (colors.isDark) androidx.compose.material3.dynamicDarkColorScheme(
-            androidx.compose.ui.platform.LocalContext.current) else androidx.compose.material3.dynamicLightColorScheme(
-            androidx.compose.ui.platform.LocalContext.current)
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(Triple(AccentMode.DEFAULT, "Default", ReticleRed),
-                Triple(AccentMode.MATERIAL_YOU, "Material You", material.primary),
-                Triple(AccentMode.CUSTOM, "Custom", Color(preferences.customAccentArgb))).forEach { (id, name, color) ->
-                val selected = preferences.accentMode == id
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable {
-                    if (id == AccentMode.CUSTOM) onCustom() else onAccent(id)
-                }.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(48.dp).then(if (selected) Modifier.border(1.5.dp, colors.ink, CircleShape)
-                        else Modifier), contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(38.dp).background(color, CircleShape))
+
+        val expandDuration = if (motionEnabled) 210 else 0
+        AnimatedVisibility(
+            visible = appearanceExpanded,
+            enter = expandVertically(tween(expandDuration)) + fadeIn(tween(expandDuration)),
+            exit = shrinkVertically(tween(expandDuration)) + fadeOut(tween(if (motionEnabled) 140 else 0)),
+        ) {
+            Column(Modifier.padding(bottom = 8.dp)) {
+                Text(
+                    "THEME",
+                    Modifier.padding(start = 9.dp, top = 4.dp, bottom = 8.dp),
+                    color = colors.secondaryInk,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.1.sp,
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        ThemeMode.SYSTEM to "System",
+                        ThemeMode.LIGHT to "Light",
+                        ThemeMode.DARK to "Dark",
+                    ).forEach { (mode, label) ->
+                        val selected = preferences.themeMode == mode
+                        val shape = RoundedCornerShape(12.dp)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(shape)
+                                .background(if (selected) colors.ink else colors.surfaceRow)
+                                .clickable(role = Role.RadioButton) {
+                                    haptics.toggle(true)
+                                    onSelectTheme(mode)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) colors.background else colors.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(name, color = if (selected) colors.ink else colors.secondaryInk,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, fontSize = 12.sp)
+                }
+
+                Text(
+                    "ACCENT",
+                    Modifier.padding(start = 9.dp, top = 14.dp, bottom = 6.dp),
+                    color = colors.secondaryInk,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.1.sp,
+                )
+                val context = LocalContext.current
+                val material = if (colors.isDark) {
+                    androidx.compose.material3.dynamicDarkColorScheme(context)
+                } else {
+                    androidx.compose.material3.dynamicLightColorScheme(context)
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        Triple(AccentMode.DEFAULT, "Default", ReticleRed),
+                        Triple(AccentMode.MATERIAL_YOU, "Material You", material.primary),
+                        Triple(AccentMode.CUSTOM, "Custom", Color(preferences.customAccentArgb)),
+                    ).forEach { (id, name, color) ->
+                        val selected = preferences.accentMode == id
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Button) {
+                                    haptics.button()
+                                    if (id == AccentMode.CUSTOM) onCustom() else onAccent(id)
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .then(if (selected) Modifier.border(1.5.dp, colors.ink, CircleShape) else Modifier),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(Modifier.size(34.dp).background(color, CircleShape))
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                name,
+                                color = if (selected) colors.ink else colors.secondaryInk,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
+                if (preferences.accentMode == AccentMode.CUSTOM) {
+                    SettingLine("Accent color", formatHexRgb(preferences.customAccentArgb), onCustom)
                 }
             }
         }
-        if (preferences.accentMode == AccentMode.CUSTOM) SettingLine("Accent color", formatHexRgb(preferences.customAccentArgb), onCustom)
+
         PreferenceToggle("Reduce motion", !preferences.motionEnabled) { onToggleMotion(!it) }
         PreferenceToggle("Haptics", preferences.hapticsEnabled, change = onToggleHaptics)
         SettingLine("Replay introduction", "›", onReplay, !sessionActive)
+
         SectionCaption("Capture")
         PreferenceToggle("Auto-queue immediate shots", autoQueue, !sessionActive, onQueue)
         PreferenceToggle("Keep details expanded", preferences.keepDetailsExpanded, change = onKeep)
         SettingLine("History", "›", onHistory)
+
+        if (BuildConfig.ENABLE_DEBUG_SIMULATOR) {
+            SectionCaption("Debug")
+            PreferenceToggle(
+                title = "Debug Sony simulator",
+                checked = useDebugSimulator,
+                enabled = !sessionActive,
+                change = onToggleDebugSimulator,
+            )
+        }
+
         SectionCaption("About")
         SettingLine("Diagnostics", "›", onDiagnostics)
         Column(Modifier.padding(horizontal = 9.dp, vertical = 18.dp)) {
-            Text("Reticle", fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-1).sp, color = colors.ink)
-            Text("A wireless intervalometer for Sony cameras. Set a shooting interval, adjust camera settings and review each sequence from your phone.",
-                Modifier.padding(vertical = 10.dp), fontSize = 14.sp, lineHeight = 21.sp, color = colors.secondaryInk)
-            Text("Created by Udayveer", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.ink)
-            Text("Version ${BuildConfig.VERSION_NAME}", Modifier.padding(top = 5.dp),
-                fontSize = 12.sp, color = colors.secondaryInk)
+            Text(
+                "Reticle",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-1).sp,
+                color = colors.ink,
+            )
+            Text(
+                "A wireless intervalometer for Sony cameras. Set a shooting interval, adjust camera settings and review each sequence from your phone.",
+                Modifier.padding(vertical = 10.dp),
+                fontSize = 14.sp,
+                lineHeight = 21.sp,
+                color = colors.secondaryInk,
+            )
+            Text("Created by Udayveer Singh", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.ink)
+            Text(
+                "Version ${BuildConfig.VERSION_NAME}",
+                Modifier.padding(top = 5.dp),
+                fontSize = 12.sp,
+                color = colors.secondaryInk,
+            )
         }
     }
 }
 
+/**
+ * Consistent compact left-aligned header shared by Settings, Shooting controls,
+ * Diagnostics, History, Appearance, and Custom accent.
+ */
 @Composable
-internal fun SettingsHeading(title: String, back: () -> Unit) {
+internal fun SettingsHeading(
+    title: String,
+    back: () -> Unit,
+    subtitle: String? = null,
+) {
     val colors = LocalReticleColors.current
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 22.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clickable(onClick = back).semantics { contentDescription = "Back" },
-            contentAlignment = Alignment.Center) {
-            Text("‹", fontSize = 32.sp, color = colors.ink)
+    val haptics = rememberReticleHaptics()
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .defaultMinSize(minWidth = 34.dp, minHeight = 48.dp)
+                    .clickable(role = Role.Button) {
+                        haptics.button()
+                        back()
+                    }
+                    .padding(start = 9.dp, end = 6.dp)
+                    .semantics { contentDescription = "Back" },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text("‹", fontSize = 23.sp, color = colors.ink)
+            }
+            Text(
+                title,
+                fontSize = 21.sp,
+                fontWeight = FontWeight(550),
+                color = colors.ink,
+                letterSpacing = (-0.6).sp,
+            )
         }
-        Text(title, Modifier.padding(start = 9.dp), fontSize = 27.sp, fontWeight = FontWeight(550),
-            color = colors.ink, letterSpacing = (-1.3).sp)
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle,
+                Modifier.padding(start = 9.dp, top = 2.dp),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = colors.secondaryInk,
+            )
+        }
     }
 }
 
 @Composable
 internal fun SectionCaption(title: String) {
-    Text(title.uppercase(), Modifier.padding(start = 9.dp, top = 19.dp, bottom = 8.dp),
-        color = LocalReticleColors.current.secondaryInk, fontSize = 11.sp, letterSpacing = 1.1.sp)
+    Text(
+        title.uppercase(),
+        Modifier.padding(start = 9.dp, top = 19.dp, bottom = 8.dp),
+        color = LocalReticleColors.current.secondaryInk,
+        fontSize = 11.sp,
+        letterSpacing = 1.1.sp,
+    )
 }
 
 @Composable
-internal fun SettingLine(title: String, value: String, action: (() -> Unit)? = null, enabled: Boolean = true) {
+internal fun SettingLine(
+    title: String,
+    value: String,
+    action: (() -> Unit)? = null,
+    enabled: Boolean = true,
+) {
     val colors = LocalReticleColors.current
-    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp)
-        .then(if (action != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = action) else Modifier)
-        .padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    val haptics = rememberReticleHaptics()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .then(
+                if (action != null) {
+                    Modifier.clickable(enabled = enabled, role = Role.Button) {
+                        haptics.button()
+                        action()
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(title, Modifier.weight(1f), color = if (enabled) colors.ink else colors.secondaryInk, fontSize = 15.sp)
         Text(value, color = colors.secondaryInk, fontSize = if (value == "›") 22.sp else 13.sp)
     }
 }
 
 @Composable
-private fun PreferenceToggle(title: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+private fun PreferenceToggle(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    change: (Boolean) -> Unit,
+) {
     val colors = LocalReticleColors.current
-    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp)
-        .clickable(enabled = enabled) { change(!checked) }.padding(horizontal = 9.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    val haptics = rememberReticleHaptics()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clickable(enabled = enabled, role = Role.Switch) {
+                val next = !checked
+                haptics.toggle(next)
+                change(next)
+            }
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(title, Modifier.weight(1f), color = if (enabled) colors.ink else colors.secondaryInk, fontSize = 15.sp)
         ReticleSwitch(checked, change, title, enabled = enabled)
     }
@@ -194,8 +439,15 @@ internal fun DiagnosticsScreen(
     val runtime = state.diagnostics
     val notifications = state.notificationStatus
     val camera = state.form.discoveryResult
-    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().navigationBarsPadding()
-        .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 16.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+    ) {
         SettingsHeading("Diagnostics", back)
         SectionCaption("Runtime")
         SettingLine("Python", runtime.pythonVersion ?: "Loading")
@@ -207,28 +459,38 @@ internal fun DiagnosticsScreen(
         SettingLine("Wi-Fi", if (camera?.isSimulated == true) "Simulator" else state.connectionSnapshot.state.name)
         SettingLine("Readiness", readiness)
         SectionCaption("Notifications")
-        SettingLine("Permission", if (notifications.notificationsPermitted) "Granted" else "Request ›",
-            if (notifications.notificationsPermitted) null else requestPermission)
+        SettingLine(
+            "Permission",
+            if (notifications.notificationsPermitted) "Granted" else "Request ›",
+            if (notifications.notificationsPermitted) null else requestPermission,
+        )
         SettingLine("Live Updates", if (notifications.promotedNotificationsPermitted) "Permitted" else "Fallback")
         SectionCaption("Debug")
         SettingLine("Heap / PSS", "%.1f / %.1f MiB".format(runtime.javaHeapUsedMb, runtime.nativePssMb))
         SettingLine("Snapshots", runtime.bridgeSnapshotCount.toString())
         SettingLine("Refresh diagnostics", "↻", refresh)
         if (BuildConfig.ENABLE_DEBUG_SIMULATOR) {
-            PreferenceToggle("Loopback Sony simulator", state.form.useDebugSimulator,
-                state.serviceState == com.reticle.app.model.ForegroundServiceState.STOPPED, toggleSimulator)
+            PreferenceToggle(
+                "Loopback Sony simulator",
+                state.form.useDebugSimulator,
+                state.serviceState == ForegroundServiceState.STOPPED,
+                toggleSimulator,
+            )
             state.diagnosticEntries.takeLast(8).forEach { entry ->
-                Text("[${entry.level}] ${entry.tag}  ${entry.message}", Modifier.padding(9.dp),
-                    fontSize = 12.sp, color = colors.secondaryInk)
+                Text(
+                    "[${entry.level}] ${entry.tag}  ${entry.message}",
+                    Modifier.padding(9.dp),
+                    fontSize = 12.sp,
+                    color = colors.secondaryInk,
+                )
             }
         }
     }
 }
 
 /**
- * `26 · Appearance`:
- * Choose Theme (`System`, `Light`, `Dark`) and Accent (`Default`, `Material You`, `Custom`)
- * independently.
+ * `26 · Appearance` preview composable (kept for preview catalog compatibility;
+ * live Settings presents Appearance inline via the expandable section in [SettingsScreen]).
  */
 @Composable
 fun AppearanceScreen(
@@ -247,17 +509,13 @@ fun AppearanceScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 22.dp, vertical = 12.dp),
     ) {
-        ReticleBackHeader(
-            title = "Appearance",
-            onBack = onBack,
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
+        SettingsHeading("Appearance", onBack)
 
         Text(
             text = "Theme",
+            modifier = Modifier.padding(start = 9.dp),
             color = colors.secondaryInk,
             fontFamily = ReticleFontFamily,
             fontSize = 14.sp,
@@ -280,6 +538,7 @@ fun AppearanceScreen(
 
         Text(
             text = "Accent",
+            modifier = Modifier.padding(start = 9.dp),
             color = colors.secondaryInk,
             fontFamily = ReticleFontFamily,
             fontSize = 14.sp,
@@ -349,6 +608,7 @@ fun CustomAccentScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalReticleColors.current
+    val haptics = rememberReticleHaptics()
     val initialHsv = remember(initialColorArgb) {
         FloatArray(3).also { AndroidColor.colorToHSV(initialColorArgb or (0xFF shl 24), it) }
     }
@@ -371,13 +631,13 @@ fun CustomAccentScreen(
             .background(colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 22.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ReticleBackHeader(
+        SettingsHeading(
             title = "Custom accent",
+            back = onCancel,
             subtitle = "Choose an accent for Reticle.",
-            onBack = onCancel,
         )
 
         Spacer(modifier = Modifier.weight(0.7f))
@@ -388,7 +648,10 @@ fun CustomAccentScreen(
                 .size(132.dp)
                 .clip(CircleShape)
                 .background(previewColor)
-                .clickable(role = Role.Button) { showFineSliders = !showFineSliders }
+                .clickable(role = Role.Button) {
+                    haptics.button()
+                    showFineSliders = !showFineSliders
+                }
                 .semantics { contentDescription = "Selected accent preview ${formatHexRgb(previewArgb)}" },
         )
 
@@ -475,7 +738,10 @@ fun CustomAccentScreen(
                 .height(54.dp)
                 .clip(CircleShape)
                 .background(previewColor)
-                .clickable(role = Role.Button) { onApply(previewArgb) },
+                .clickable(role = Role.Button) {
+                    haptics.primaryAction()
+                    onApply(previewArgb)
+                },
             contentAlignment = Alignment.Center,
         ) {
             val labelColor = if (previewColor.luminanceSafe() > 0.56f) Color(0xFF101010) else Color.White
@@ -510,9 +776,16 @@ private fun Color.luminanceSafe(): Float = 0.2126f * red + 0.7152f * green + 0.0
 @Composable
 fun HistoryScreen(entries: List<HistoryEntry>, back: () -> Unit) {
     val colors = LocalReticleColors.current
+    val haptics = rememberReticleHaptics()
     val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
-    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()
-        .navigationBarsPadding().padding(horizontal = 22.dp, vertical = 16.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+    ) {
         SettingsHeading("History", back)
         if (entries.isEmpty()) {
             Text("Finished sessions will appear here.", Modifier.padding(9.dp), color = colors.secondaryInk)
@@ -522,15 +795,33 @@ fun HistoryScreen(entries: List<HistoryEntry>, back: () -> Unit) {
                 items(entries, key = { it.id }) { run ->
                     var expanded by remember { mutableStateOf(false) }
                     val mode = run.interval?.let { "Interval · ${it}s" } ?: "Immediate"
-                    Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(9.dp)) {
-                        Text(date.format(Date(run.startMs)) + if (run.simulated) " · Simulator" else "",
-                            color = colors.secondaryInk, fontSize = 12.sp)
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptics.button()
+                                expanded = !expanded
+                            }
+                            .padding(9.dp),
+                    ) {
+                        Text(
+                            date.format(Date(run.startMs)) + if (run.simulated) " · Simulator" else "",
+                            color = colors.secondaryInk,
+                            fontSize = 12.sp,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text("${run.finalized} / ${run.target} frames", color = colors.ink, fontSize = 19.sp)
                             Text(formatMmSs((run.durationMs / 1000L).toDouble()), color = colors.ink, fontSize = 19.sp)
                         }
-                        Text("$mode · " + (if (run.completed) "Completed" else "Terminated") +
-                            if (expanded) "  −" else "  +", color = colors.secondaryInk, fontSize = 13.sp)
+                        Text(
+                            "$mode · " + (if (run.completed) "Completed" else "Terminated") +
+                                if (expanded) "  −" else "  +",
+                            color = colors.secondaryInk,
+                            fontSize = 13.sp,
+                        )
                     }
                     if (expanded) {
                         SettingLine("Acknowledged", run.acknowledged.toString())

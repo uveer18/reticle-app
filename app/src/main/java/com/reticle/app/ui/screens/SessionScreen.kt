@@ -83,6 +83,7 @@ import com.reticle.app.ui.components.ReticleTextAction
 import com.reticle.app.ui.components.SettingsSliderGlyph
 import com.reticle.app.ui.components.WheelSpecs
 import com.reticle.app.ui.components.controlFocus
+import com.reticle.app.ui.components.rememberReticleHaptics
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
@@ -220,9 +221,11 @@ fun SessionScreen(
     debugPanel: @Composable () -> Unit = {},
     onDetailLevel: ((Int) -> Unit)? = null,
     controlsBusy: Boolean = false,
+    predictivePopupDismissProgress: Float = 0f,
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
 
     // Local wheel interaction state (ephemeral drag/preview timers stay strictly local)
     var activeWheelId by remember { mutableStateOf(state.previewActiveWheelId) }
@@ -265,18 +268,43 @@ fun SessionScreen(
                         ReticleLogoLockup(markSize = 36.dp, wordmarkSize = 26.sp, spacing = 8.dp)
                     }
                     Spacer(Modifier.width(82.dp))
-                    Box(Modifier.size(48.dp).controlFocus().clickable(role = Role.Button, onClick = onOpenSettings)
+                    Box(Modifier.size(48.dp).controlFocus().clickable(role = Role.Button) {
+                        haptics.button()
+                        onOpenSettings()
+                    }
                         .semantics { contentDescription = "Settings" }, contentAlignment = Alignment.Center) {
                         SettingsSliderGlyph(settingsOpen = state.settingsOpen, size = 23.dp)
                     }
                 }
                 val showExtra = expanded || session.isAwaitingUser && state.isSessionActive || landscape
                 val scroll = showExtra && (compact || LocalDensity.current.fontScale > 1.3f)
+                val level = if (state.debugExpanded) 2 else if (expanded) 1 else 0
+                fun applyDetailLevel(next: Int) {
+                    val clamped = next.coerceIn(0, 2)
+                    if (clamped != level) haptics.button()
+                    if (onDetailLevel != null) onDetailLevel(clamped) else onToggleDetails(clamped > 0)
+                }
                 Column(Modifier.weight(1f).fillMaxWidth().then(
                     if (scroll)
                         Modifier.verticalScroll(rememberScrollState()) else Modifier
                 )) {
                     key(session.sessionId) {
+                        // Home screen vertical swipe gesture also works directly on the circular progress dial.
+                        val dialSwipeModifier = Modifier.pointerInput(level) {
+                            var distance = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { distance = 0f },
+                                onVerticalDrag = { change, dy ->
+                                    change.consume()
+                                    distance += dy
+                                },
+                                onDragEnd = {
+                                    if (kotlin.math.abs(distance) > 15.dp.toPx()) {
+                                        applyDetailLevel(level + if (distance < 0) 1 else -1)
+                                    }
+                                },
+                            )
+                        }
                         ProgressDial(
                             finalizedFrames = state.dialFinalized,
                             targetFrames = state.dialTarget,
@@ -289,14 +317,11 @@ fun SessionScreen(
                             nowProvider = now,
                             sessionVisible = !state.editsEnabled,
                             showCountdown = false,
-                            modifier = if (scroll)
-                                Modifier.height(180.dp) else Modifier.weight(1f),
+                            modifier = (if (scroll) Modifier.height(180.dp) else Modifier.weight(1f))
+                                .then(dialSwipeModifier),
                         )
                     }
-                    val level = if (state.debugExpanded) 2 else if (expanded) 1 else 0
-                    DetailsHandle(level) { next ->
-                        if (onDetailLevel != null) onDetailLevel(next) else onToggleDetails(next > 0)
-                    }
+                    DetailsHandle(level, ::applyDetailLevel)
                     AnimatedVisibility(expanded,
                         enter = expandVertically(tween(if (motionEnabled) 220 else 0)) + fadeIn(tween(if (motionEnabled) 220 else 0)),
                         exit = shrinkVertically(tween(if (motionEnabled) 220 else 0)) + fadeOut(tween(if (motionEnabled) 180 else 0))) {
@@ -317,7 +342,10 @@ fun SessionScreen(
                                 val active = mode == state.mode
                                 Row(Modifier.weight(1f).fillMaxSize().controlFocus().selectable(
                                     selected = active, enabled = !anyWheelUnsettled, role = Role.Tab,
-                                    onClick = { onSelectMode(mode, state.autoRefillImmediate) }),
+                                    onClick = {
+                                        haptics.button()
+                                        onSelectMode(mode, state.autoRefillImmediate)
+                                    }),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                                     Text(if (mode == CaptureMode.INTERVAL) "Interval" else "Immediate",
                                         color = if (active) colors.ink else colors.secondaryInk, fontSize = 14.sp,
@@ -372,6 +400,7 @@ fun SessionScreen(
                         if (state.mode == CaptureMode.IMMEDIATE) {
                             ValueCell("Queue", if (state.autoRefillImmediate) "Auto" else "Tap",
                                 Modifier.weight(1f).controlFocus().clickable {
+                                    haptics.toggle(!state.autoRefillImmediate)
                                     onSelectMode(CaptureMode.IMMEDIATE, !state.autoRefillImmediate)
                                 })
                         } else {
@@ -431,7 +460,10 @@ fun SessionScreen(
                     )
                 }
                 if (needsRaw) {
-                    Box(Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onToggleCameraMenu),
+                    Box(Modifier.fillMaxWidth().height(48.dp).clickable {
+                        haptics.button()
+                        onToggleCameraMenu()
+                    },
                         contentAlignment = Alignment.Center) {
                         Text("Confirm RAW in ${state.cameraChipLabel} ↗", color = colors.accent, fontSize = 12.sp)
                     }
@@ -440,6 +472,7 @@ fun SessionScreen(
             CameraPopoverOverlay(
                 state, backdrop, onOpenPairing, onToggleCameraMenu, onDismissCameraMenu,
                 onToggleRawConfirmed, onDisconnectCamera, offlineMenu, cameraControls, controlsBusy,
+                predictiveDismissProgress = predictivePopupDismissProgress,
             )
             FocusOutline(focus)
         }

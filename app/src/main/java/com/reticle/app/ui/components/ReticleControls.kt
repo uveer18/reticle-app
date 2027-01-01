@@ -147,6 +147,7 @@ fun ReticleSwitch(
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val fraction by animateFloatAsState(
@@ -168,7 +169,11 @@ fun ReticleSwitch(
                 role = Role.Switch,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { onCheckedChange(!checked) },
+                onClick = {
+                    val next = !checked
+                    haptics.toggle(next)
+                    onCheckedChange(next)
+                },
             )
             .semantics {
                 contentDescription = contentDescriptionText
@@ -214,6 +219,7 @@ fun ReticlePrimaryPillButton(
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -239,7 +245,10 @@ fun ReticlePrimaryPillButton(
                 role = Role.Button,
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    haptics.primaryAction()
+                    onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -270,6 +279,7 @@ fun ReticleActionCircleButton(
 ) {
     val colors = LocalReticleColors.current
     val motion = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val factor by animateFloatAsState(if (pressed) .96f else 1f, tween(if (motion) 220 else 0, easing = CssEase),
@@ -286,7 +296,10 @@ fun ReticleActionCircleButton(
             alpha = if (enabled) 1f else .3f
         }.clip(CircleShape).background(fill)
             .clickable(enabled = enabled, role = Role.Button, interactionSource = source,
-                indication = null, onClick = onClick),
+                indication = null, onClick = {
+                    haptics.primaryAction()
+                    onClick()
+                }),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
             Canvas(Modifier.size(25.dp)) {
@@ -346,6 +359,7 @@ fun ReticleTextAction(
     color: Color = LocalReticleColors.current.ink,
     enabled: Boolean = true,
 ) {
+    val haptics = rememberReticleHaptics()
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
@@ -353,7 +367,10 @@ fun ReticleTextAction(
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptics.button()
+                    onClick()
+                },
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -383,6 +400,7 @@ fun ReticlePillRow(
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val focused by interactionSource.collectIsFocusedAsState()
@@ -414,7 +432,10 @@ fun ReticlePillRow(
                         role = role,
                         interactionSource = interactionSource,
                         indication = null,
-                        onClick = onClick,
+                        onClick = {
+                            haptics.button()
+                            onClick()
+                        },
                     )
                 } else {
                     Modifier
@@ -439,41 +460,51 @@ fun ReticleBackHeader(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalReticleColors.current
+    val haptics = rememberReticleHaptics()
     Column(modifier = modifier.fillMaxWidth()) {
-        Box(
+        Row(
             modifier = Modifier
-                .defaultMinSize(minWidth = 64.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClick = onBack)
-                .padding(end = 12.dp),
-            contentAlignment = Alignment.CenterStart,
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = if (subtitle.isNullOrBlank()) 12.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 34.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) {
+                        haptics.button()
+                        onBack()
+                    }
+                    .padding(end = 6.dp)
+                    .semantics { contentDescription = "Back" },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = "‹",
+                    color = colors.ink,
+                    fontFamily = ReticleFontFamily,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Normal,
+                )
+            }
             Text(
-                text = "‹ Back",
+                text = title,
                 color = colors.ink,
                 fontFamily = ReticleFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Normal,
+                fontSize = 21.sp,
+                lineHeight = 26.sp,
+                letterSpacing = (-0.6).sp,
+                fontWeight = FontWeight(550),
             )
         }
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = title,
-            color = colors.ink,
-            fontFamily = ReticleFontFamily,
-            fontSize = 31.sp,
-            lineHeight = 36.sp,
-            letterSpacing = (-0.6).sp,
-            fontWeight = FontWeight.Normal,
-        )
         if (!subtitle.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = subtitle,
                 color = colors.secondaryInk,
                 fontFamily = ReticleFontFamily,
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
             )
         }
     }
@@ -499,8 +530,19 @@ fun ReticleHorizontalSlider(
     val clamped = value.coerceIn(0f, 1f)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
     var widthPx by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
+    var lastHapticStep by remember { mutableStateOf((clamped * 20f).roundToInt()) }
+
+    fun emitSliderValue(next: Float, alwaysTick: Boolean = false) {
+        val step = (next * 20f).roundToInt()
+        if (alwaysTick || step != lastHapticStep) {
+            lastHapticStep = step
+            haptics.detent()
+        }
+        onValueChange(next)
+    }
 
     val displayValue by animateFloatAsState(
         targetValue = clamped,
@@ -523,7 +565,7 @@ fun ReticleHorizontalSlider(
             .pointerInput(rtl) {
                 val thumbRadiusPx = 8.dp.toPx()
                 detectTapGestures { offset ->
-                    onValueChange(pointerToLogical(offset.x, thumbRadiusPx))
+                    emitSliderValue(pointerToLogical(offset.x, thumbRadiusPx), alwaysTick = true)
                 }
             }
             .pointerInput(rtl) {
@@ -531,13 +573,13 @@ fun ReticleHorizontalSlider(
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         dragging = true
-                        onValueChange(pointerToLogical(offset.x, thumbRadiusPx))
+                        emitSliderValue(pointerToLogical(offset.x, thumbRadiusPx), alwaysTick = true)
                     },
                     onDragEnd = { dragging = false },
                     onDragCancel = { dragging = false },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        onValueChange(pointerToLogical(change.position.x, thumbRadiusPx))
+                        emitSliderValue(pointerToLogical(change.position.x, thumbRadiusPx))
                     },
                 )
             }

@@ -47,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -58,7 +57,6 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -79,7 +77,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.reticle.app.ui.theme.LocalHapticsEnabled
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
@@ -225,8 +222,7 @@ fun MechanicalWheel(
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
-    val hapticsEnabled = LocalHapticsEnabled.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberReticleHaptics()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
@@ -277,9 +273,7 @@ fun MechanicalWheel(
     val neighbourAlpha = neighbourAlphaAnim.value
 
     fun triggerDetentHaptic() {
-        if (hapticsEnabled) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
+        haptics.detent()
     }
 
     fun cancelOngoingSettle() {
@@ -591,6 +585,7 @@ private fun WheelEntrySheet(
     submit: (Int) -> Unit,
 ) {
     val colors = LocalReticleColors.current
+    val haptics = rememberReticleHaptics()
     val interval = wheelId == "interval"
     fun display(index: Int) = format(index).removeSuffix("s").removeSuffix(".0")
     var draft by remember(selected) { mutableStateOf(display(selected)) }
@@ -619,7 +614,10 @@ private fun WheelEntrySheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (interval) "Interval in seconds" else label, Modifier.weight(1f), color = colors.ink,
                         fontFamily = ReticleFontFamily, fontSize = 20.sp, fontWeight = FontWeight(550))
-                    Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = dismiss)
+                    Box(Modifier.size(48.dp).clickable(role = Role.Button) {
+                        haptics.button()
+                        dismiss()
+                    }
                         .semantics { contentDescription = "Close editor" }, contentAlignment = Alignment.Center) {
                         Text("×", color = colors.ink, fontSize = 25.sp)
                     }
@@ -639,7 +637,12 @@ private fun WheelEntrySheet(
                 Spacer(Modifier.height(17.dp))
                 Box(Modifier.fillMaxWidth().height(54.dp)
                     .background(colors.ink.copy(if (parsed != null) 1f else .3f), RoundedCornerShape(28.dp))
-                    .clickable(enabled = parsed != null, role = Role.Button) { parsed?.let(submit) },
+                    .clickable(enabled = parsed != null, role = Role.Button) {
+                        parsed?.let {
+                            haptics.primaryAction()
+                            submit(it)
+                        }
+                    },
                     contentAlignment = Alignment.Center) {
                     Text("Done", color = colors.background, fontSize = 15.sp, fontWeight = FontWeight(550))
                 }

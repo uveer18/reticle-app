@@ -54,6 +54,7 @@ import com.reticle.app.ui.components.ReticleBackHeader
 import com.reticle.app.ui.components.ReticlePillRow
 import com.reticle.app.ui.components.ReticlePrimaryPillButton
 import com.reticle.app.ui.components.ReticleTextAction
+import com.reticle.app.ui.components.rememberReticleHaptics
 import com.reticle.app.ui.theme.LocalMotionEnabled
 import com.reticle.app.ui.theme.LocalReticleColors
 import com.reticle.app.ui.theme.ReticleFontFamily
@@ -109,6 +110,7 @@ fun ScanQrScreen(
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
 
     Column(
         modifier = modifier
@@ -133,7 +135,10 @@ fun ScanQrScreen(
                 .align(Alignment.CenterHorizontally)
                 .clip(RoundedCornerShape(28.dp))
                 .background(if (colors.isDark) Color(0xFF161616) else Color(0xFF101010))
-                .clickable(role = Role.Button, onClick = onLaunchScanner)
+                .clickable(role = Role.Button) {
+                    haptics.button()
+                    onLaunchScanner()
+                }
                 .semantics { contentDescription = "Tap to open Sony QR scanner" },
             contentAlignment = Alignment.Center,
         ) {
@@ -209,6 +214,7 @@ fun ManualWifiScreen(
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
 
     Column(
         modifier = modifier
@@ -401,6 +407,7 @@ fun ConnectingScreen(
 ) {
     val colors = LocalReticleColors.current
     val motionEnabled = LocalMotionEnabled.current
+    val haptics = rememberReticleHaptics()
 
     val angle = if (motionEnabled) {
         val transition = rememberInfiniteTransition(label = "connecting arc")

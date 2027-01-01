@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.reticle.app.bridge.ShootingControls
 import com.reticle.app.ui.components.MechanicalWheel
 import com.reticle.app.ui.components.ReticlePrimaryPillButton
+import com.reticle.app.ui.components.rememberReticleHaptics
 import com.reticle.app.ui.theme.LocalReticleColors
 
 @Composable
@@ -42,6 +43,7 @@ internal fun ShootingScreen(
     modelName: String = "",
 ) {
     val colors = LocalReticleColors.current
+    val haptics = rememberReticleHaptics()
     var selected by remember { mutableStateOf<String?>(null) }
     val row = controls.rows.firstOrNull { it.key == selected } ?: controls.rows.firstOrNull()
     val alpha7ii = modelName.contains("ILCE-7M2", ignoreCase = true)
@@ -92,6 +94,7 @@ internal fun ShootingScreen(
                     if (dirty) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(90.dp).height(52.dp).clickable(enabled = !moving) {
+                                haptics.button()
                                 draft = current
                             }, contentAlignment = Alignment.Center) {
                                 Text("Cancel", color = colors.secondaryInk)
@@ -120,7 +123,10 @@ internal fun ShootingScreen(
                             items(controls.rows, key = { it.key }) { setting ->
                                 val active = setting.key == row.key
                                 Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 54.dp)
-                                    .clickable(enabled = !moving && !dirty) { selected = setting.key }
+                                    .clickable(enabled = !moving && !dirty) {
+                                        haptics.button()
+                                        selected = setting.key
+                                    }
                                     .padding(horizontal = 9.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Text(setting.title, Modifier.weight(1f), fontSize = 15.sp,

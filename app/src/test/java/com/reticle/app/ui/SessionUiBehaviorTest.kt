@@ -632,9 +632,6 @@ class SessionUiBehaviorTest {
         composeRule.mainClock.advanceTimeBy(250L)
         assertEquals(ThemeMode.DARK, prefs.themeMode)
 
-        composeRule.onNodeWithText("‹ Back").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(250L)

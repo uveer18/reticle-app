@@ -1,6 +1,7 @@
 package com.reticle.app.ui
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,17 +13,24 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.reticle.app.ui.components.rememberReticleHaptics
+import kotlinx.coroutines.CancellationException
 import com.reticle.app.BuildConfig
 import com.reticle.app.diagnostics.DiagnosticEntry
 import com.reticle.app.model.AccentMode
@@ -343,21 +351,36 @@ fun ReticleNavHost(
         }
     }
 
-    // System Back dismisses topmost local surface first, then pops destination stack.
-    BackHandler(enabled = replay || cameraMenuOpen || (currentDestination == ReticleDestination.Session && detailLevel > 0) || backStack.size > 1) {
-        when {
-            replay -> replay = false
-            cameraMenuOpen -> closeMenu()
-            currentDestination == ReticleDestination.Session && detailLevel > 0 -> detailLevel--
-            currentDestination == ReticleDestination.Connecting -> {
-                onCancelConnecting()
-                pop()
+    // Predictive Back Gesture: interactive visual preview while swiping back; dismisses topmost surface on commit.
+    val haptics = rememberReticleHaptics()
+    var backGestureProgress by remember { mutableFloatStateOf(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val canHandleBack = replay || cameraMenuOpen || (currentDestination == ReticleDestination.Session && detailLevel > 0) || backStack.size > 1
+
+    PredictiveBackHandler(enabled = canHandleBack) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                backGestureProgress = backEvent.progress
+                backSwipeEdge = backEvent.swipeEdge
             }
-            currentDestination == ReticleDestination.ManualWifi -> {
-                onClearManualPassword()
-                pop()
+            backGestureProgress = 0f
+            haptics.button()
+            when {
+                replay -> replay = false
+                cameraMenuOpen -> closeMenu()
+                currentDestination == ReticleDestination.Session && detailLevel > 0 -> detailLevel--
+                currentDestination == ReticleDestination.Connecting -> {
+                    onCancelConnecting()
+                    pop()
+                }
+                currentDestination == ReticleDestination.ManualWifi -> {
+                    onClearManualPassword()
+                    pop()
+                }
+                else -> pop()
             }
-            else -> pop()
+        } catch (_: CancellationException) {
+            backGestureProgress = 0f
         }
     }
 
@@ -403,9 +426,34 @@ fun ReticleNavHost(
         hideHeaderLogoForOpening = showOpening,
     )
 
+    val predictiveScreenProgress = if (motionEnabled && !cameraMenuOpen && !replay && backStack.size > 1) {
+        backGestureProgress
+    } else {
+        0f
+    }
+    val predictivePopupProgress = if (motionEnabled && cameraMenuOpen) backGestureProgress else 0f
+
     Box(modifier = modifier.fillMaxSize().background(LocalReticleColors.current.background)) {
         AnimatedContent(
             targetState = currentDestination,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (predictiveScreenProgress > 0f) {
+                        val direction = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                        Modifier
+                            .graphicsLayer {
+                                val s = 1f - 0.08f * predictiveScreenProgress
+                                scaleX = s
+                                scaleY = s
+                                translationX = direction * 28.dp.toPx() * predictiveScreenProgress
+                                alpha = 1f - 0.10f * predictiveScreenProgress
+                            }
+                            .clip(RoundedCornerShape((22f * predictiveScreenProgress).dp))
+                    } else {
+                        Modifier
+                    },
+                ),
             transitionSpec = {
                 val dur = if (motionEnabled) 200 else 0
                 when {
@@ -448,17 +496,32 @@ fun ReticleNavHost(
                             }, enabled = isCameraReady && !sessionUiState.isSessionActive && cameraMenuOpen && !controls.busy)
                         },
                         offlineMenu = {
-                            OfflineMenu(state.form, onScan = {
-                                onLaunchQrScanner {
-                                    closeMenu()
-                                    push(ReticleDestination.Connecting)
-                                }
-                            }, onSsidChange, onPasswordChange, onClearManualPassword) {
-                                if (onConnectManual()) {
-                                    closeMenu()
-                                    push(ReticleDestination.Connecting)
-                                }
-                            }
+                            OfflineMenu(
+                                form = state.form,
+                                onScan = {
+                                    onLaunchQrScanner {
+                                        closeMenu()
+                                        push(ReticleDestination.Connecting)
+                                    }
+                                },
+                                onSsid = onSsidChange,
+                                onPassword = onPasswordChange,
+                                clearPassword = onClearManualPassword,
+                                onConnect = {
+                                    if (onConnectManual()) {
+                                        closeMenu()
+                                        push(ReticleDestination.Connecting)
+                                    }
+                                },
+                                onEnableSimulator = if (BuildConfig.ENABLE_DEBUG_SIMULATOR) {
+                                    {
+                                        closeMenu()
+                                        onToggleDebugSimulator(true)
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
                         },
                         debugPanel = {
                             SectionCaption("Debug")
@@ -489,6 +552,7 @@ fun ReticleNavHost(
                         onAuthorizeReconnect = onAuthorizeReconnect,
                         onAuthorizeTerminate = onAuthorizeTerminate,
                         nowProvider = nowProvider,
+                        predictivePopupDismissProgress = predictivePopupProgress,
                     )
                 }
 
@@ -697,11 +761,14 @@ fun ReticleNavHost(
                         preferences = state.preferences,
                         onHistory = { push(ReticleDestination.History) },
                         onOpenAppearance = { push(ReticleDestination.Appearance) },
+                        onSelectTheme = onSelectTheme,
                         onToggleMotion = onToggleMotion,
                         onToggleHaptics = onToggleHaptics,
                         onBack = { pop() },
                         autoQueue = state.form.autoRefillImmediate,
                         sessionActive = state.serviceState != ForegroundServiceState.STOPPED,
+                        useDebugSimulator = state.form.useDebugSimulator,
+                        onToggleDebugSimulator = onToggleDebugSimulator,
                         onQueue = { onSelectMode(state.form.mode, it) },
                         onKeep = onKeepDetails,
                         onAccent = onSelectAccentMode,
