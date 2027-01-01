@@ -8,7 +8,6 @@ import com.reticle.app.network.AndroidPlatformNetworkAdapter
 import com.reticle.app.network.CameraConnectionManager
 import com.reticle.app.network.PlatformNetworkAdapter
 import com.reticle.app.notification.SessionNotificationController
-import com.reticle.app.pairing.NfcPairingHandler
 import com.reticle.app.pairing.QrScannerCoordinator
 import com.reticle.app.preferences.ReticlePreferencesRepository
 import com.reticle.app.service.SessionCoordinator
@@ -35,8 +34,6 @@ open class ReticleApplication : Application() {
     lateinit var sessionCoordinator: SessionCoordinator
         private set
     lateinit var qrScannerCoordinator: QrScannerCoordinator
-        private set
-    lateinit var nfcPairingHandler: NfcPairingHandler
         private set
     lateinit var preferencesRepository: ReticlePreferencesRepository
         private set
@@ -75,7 +72,6 @@ open class ReticleApplication : Application() {
             context = this,
             diagnosticLog = diagnosticLog,
         )
-        nfcPairingHandler = NfcPairingHandler(diagnosticLog = diagnosticLog)
         diagnosticLog.info("ReticleApp", "Application container initialized")
     }
 }

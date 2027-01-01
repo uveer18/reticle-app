@@ -23,11 +23,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
-    <!-- Optional NFC pairing (hardware not required so non-NFC devices/emulators still install) -->
-    <uses-permission android:name="android.permission.NFC" />
-    <uses-feature
-        android:name="android.hardware.nfc"
-        android:required="false" />
+    <!-- Wi-Fi hardware is required for direct camera AP communication -->
     <uses-feature
         android:name="android.hardware.wifi"
         android:required="true" />
@@ -36,6 +32,7 @@
     <application
         android:name=".ReticleApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/ic_reticle_launcher"
         android:label="@string/app_name"

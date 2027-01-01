@@ -82,7 +82,7 @@ class QrScannerCoordinator(
             val result = SonyPayloadDecoder.decodeQrPayload(raw)
             when (result) {
                 is PayloadDecodeResult.Supported ->
-                    diagnosticLog.info(TAG, "Decoded QR credentials for SSID '${result.credentials.ssid}' (unverified on hardware until tested)")
+                    diagnosticLog.info(TAG, "Decoded QR credentials for SSID '${result.credentials.ssid}'")
                 is PayloadDecodeResult.Unsupported ->
                     diagnosticLog.warn(TAG, "QR payload unsupported: ${result.reason}")
             }

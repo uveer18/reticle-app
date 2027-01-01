@@ -25,3 +25,12 @@ artifacts/
 
 # Local design handoff reference assets
 Reticle-Handoff/
+
+# Signing keys, credentials, and generated release artifacts (never commit)
+keystore.properties
+signing/
+release-artifacts/
+*.jks
+*.keystore
+*.p12
+*.pem

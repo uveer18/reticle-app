@@ -1,5 +1,6 @@
 package com.reticle.app.ui.components
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.VibrationAttributes
@@ -31,15 +32,11 @@ class ReticleHaptics(
     private val vibrator: Vibrator?,
 ) {
     private val touchAttributes: VibrationAttributes? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching {
-                VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_TOUCH)
-                    .build()
-            }.getOrNull()
-        } else {
-            null
-        }
+        runCatching {
+            VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_TOUCH)
+                .build()
+        }.getOrNull()
 
     /** Crisp max-strength mechanical tick for every dial/wheel detent and slider notch. */
     fun detent() {
@@ -96,7 +93,11 @@ class ReticleHaptics(
                 delaysMs = intArrayOf(0, 14),
                 scales = floatArrayOf(1.0f, 1.0f),
                 fallbackDurationMs = 26L,
-                fallbackViewFlag = HapticFeedbackConstants.TOGGLE_ON,
+                fallbackViewFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    HapticFeedbackConstants.TOGGLE_ON
+                } else {
+                    HapticFeedbackConstants.KEYBOARD_TAP
+                },
             )
         } else {
             vibrateHardware(
@@ -104,7 +105,11 @@ class ReticleHaptics(
                 delaysMs = intArrayOf(0),
                 scales = floatArrayOf(0.95f),
                 fallbackDurationMs = 22L,
-                fallbackViewFlag = HapticFeedbackConstants.TOGGLE_OFF,
+                fallbackViewFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    HapticFeedbackConstants.TOGGLE_OFF
+                } else {
+                    HapticFeedbackConstants.KEYBOARD_TAP
+                },
             )
         }
     }
@@ -120,7 +125,7 @@ class ReticleHaptics(
         if (vib != null && runCatching { vib.hasVibrator() }.getOrDefault(false)) {
             val dispatched = runCatching {
                 val effect = buildEffect(vib, primitives, delaysMs, scales, fallbackDurationMs)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && touchAttributes != null) {
+                if (touchAttributes != null) {
                     vib.vibrate(effect, touchAttributes)
                 } else {
                     @Suppress("DEPRECATION")
@@ -139,6 +144,7 @@ class ReticleHaptics(
         }
     }
 
+    @SuppressLint("WrongConstant")
     private fun buildEffect(
         vib: Vibrator,
         primitives: IntArray,
@@ -146,15 +152,13 @@ class ReticleHaptics(
         scales: FloatArray,
         fallbackDurationMs: Long,
     ): VibrationEffect {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val supported = runCatching { vib.areAllPrimitivesSupported(*primitives) }.getOrDefault(false)
-            if (supported) {
-                val comp = VibrationEffect.startComposition()
-                for (i in primitives.indices) {
-                    comp.addPrimitive(primitives[i], scales[i], delaysMs[i])
-                }
-                return comp.compose()
+        val supported = runCatching { vib.areAllPrimitivesSupported(*primitives) }.getOrDefault(false)
+        if (supported) {
+            val comp = VibrationEffect.startComposition()
+            for (i in primitives.indices) {
+                comp.addPrimitive(primitives[i], scales[i], delaysMs[i])
             }
+            return comp.compose()
         }
         if (runCatching { vib.hasAmplitudeControl() }.getOrDefault(false)) {
             return VibrationEffect.createOneShot(fallbackDurationMs, 255)
@@ -181,10 +185,5 @@ fun rememberReticleHaptics(): ReticleHaptics {
 }
 
 private fun resolveDeviceVibrator(context: Context): Vibrator? = runCatching {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-    } else {
-        @Suppress("DEPRECATION")
-        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-    }
+    context.getSystemService(VibratorManager::class.java)?.defaultVibrator
 }.getOrNull()

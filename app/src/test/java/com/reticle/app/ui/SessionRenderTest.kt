@@ -51,9 +51,10 @@ class SessionRenderTest {
     fun darkOpeningAndNavigationKeepAnOpaqueBackdrop() {
         val vm = MainViewModel(compose.activity.application)
         vm.setThemeMode(ThemeMode.DARK)
+        val darkPrefs = vm.preferences.value
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ReticleTheme(vm.preferences.value) {
+            ReticleTheme(darkPrefs) {
                 ReticleRoute(vm, false, {}, {})
             }
         }

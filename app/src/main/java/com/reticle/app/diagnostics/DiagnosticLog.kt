@@ -97,6 +97,7 @@ class DiagnosticLog(
             return message
                 .replace(Regex("(?i)(password|passphrase|key|psk)\\s*[:=]\\s*[^,;\\s]+"), "$1=[REDACTED]")
                 .replace(Regex("(?i)(^|[;\\s])(P:)[^;]+"), "$1$2[REDACTED]")
+                .replace(Regex("(?i)WIFI:[^\\s]+"), "WIFI:[REDACTED]")
         }
     }
 }

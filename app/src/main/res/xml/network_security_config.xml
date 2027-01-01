@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Sony Camera Remote API (ScalarWebAPI) uses local cleartext HTTP on the camera Wi-Fi AP -->
-    <base-config cleartextTrafficPermitted="true" />
+    <!-- Deny global cleartext traffic; permit local cleartext HTTP only to the Sony camera AP -->
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.122.1</domain>
+    </domain-config>
 </network-security-config>
