@@ -10,44 +10,47 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,12 +97,12 @@ object DialPhaseMath {
  * Signature Reticle circular progress & interval-phase dial (`08`, `11`–`21`, `28`).
  *
  * - 60 radial ticks with 12 longer major marks starting clockwise from 12 o'clock
- * - Restrained stippled dot matrix behind the dial ring only
+ * - Restrained stippled dot matrix behind the dial ring
  * - Accent sweep arc tracks finalized logical frames (ACK + FAIL + AMBIGUOUS)
- * - Translucent circular glass center disk (refraction/frost strictly inside glass)
+ * - Inner circular dial disk with soft circular drop shadow whose perimeter touches the red hand
  * - Thin accent hand with black tip (light) / white tip (dark), zero glow or halo
- * - Smooth monotonic hand interpolation strictly while a valid interval deadline exists;
- *   clamps at `0.0s · Waiting` without advancing counts or issuing UI retries
+ * - Per-digit blurred transition so only changed digits animate (e.g. 23 -> 24 blurs only 3 -> 4)
+ * - Small `FRAMES` label above the count matching `08.png`
  */
 @Composable
 fun ProgressDial(
@@ -158,7 +161,8 @@ fun ProgressDial(
 
     val sweep by animateFloatAsState(
         DialPhaseMath.progressSweepDegrees(finalizedFrames, targetFrames),
-        tween(if (motionEnabled) 500 else 0, easing = CssEase), label = "Finalized sweep",
+        tween(if (motionEnabled) 500 else 0, easing = CssEase),
+        label = "Finalized sweep",
     )
     val remaining by remember(nextSlotDeadlineElapsedMs, isRunning, showCountdown) {
         derivedStateOf {
@@ -172,115 +176,262 @@ fun ProgressDial(
         showCountdown -> DialPhaseMath.formatCountdownSeconds(remaining * 100)
         else -> statusLabel
     }
+
     BoxWithConstraints(modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
-        val gap = if (maxHeight < 310.dp) 8.dp else 22.dp
+        val gap = if (maxHeight < 310.dp) 8.dp else 20.dp
         val face = minOf(diameter, maxWidth * .76f, maxHeight - gap - 28.dp).coerceAtLeast(0.dp)
-        // Center the glass on exactly the same layout node as the SVG face.
-        val statusHeight = with(LocalDensity.current) { 20.sp.toDp() }
-        val offset = 7.dp - (gap + statusHeight) / 2
+
+        // Subtle radial dot matrix behind the dial ring only.
         if (face >= 96.dp) {
-            val field = with(LocalDensity.current) { Size(maxWidth.toPx(), maxHeight.toPx()) }
-            val lensSize = face * .89f
             Canvas(Modifier.matchParentSize()) {
-                val lens = center + Offset(0f, offset.toPx())
-                val radius = lensSize.toPx() / 2
-                val cutout = Path().apply { addOval(Rect(lens, radius)) }
-                clipPath(cutout, ClipOp.Difference) {
-                    drawDotField(colors.dialDot, size, center, 0f)
-                    val shadowCenter = lens + Offset(0f, 8.dp.toPx())
-                    val spread = 29.dp.toPx()
-                    drawCircle(Brush.radialGradient(
-                        0f to Color.Black.copy(.024f),
-                        radius / (radius + spread) to Color.Black.copy(.012f),
-                        1f to Color.Transparent,
-                        center = shadowCenter, radius = radius + spread,
-                    ), radius + spread, shadowCenter)
-                }
-            }
-            Box(Modifier.offset(y = offset).size(lensSize).clip(CircleShape)) {
-                Canvas(Modifier.matchParentSize().glassFilter(2.1.dp, 1.5f)) {
-                    drawRect(colors.background)
-                    drawDotField(colors.dialDot, field, center - Offset(0f, offset.toPx()), center.x)
-                }
-                Canvas(Modifier.matchParentSize()) {
-                    drawRect(colors.background.copy(.65f))
-                    drawCircle(Brush.verticalGradient(listOf(Color.White.copy(.31f), Color.Transparent,
-                        Color.Black.copy(.047f))), center.x - .5.dp.toPx(), style = Stroke(1.dp.toPx()))
-                }
+                drawDotField(colors.dialDot, size, center, 0f)
             }
         }
-        Column(Modifier.offset(y = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+
+        Column(Modifier.offset(y = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (face >= 96.dp) {
+                // Inner circular dial diameter = 0.78f * face (radius = 117 * k in 300-unit dial coords).
+                // The red hand runs from 5 * k inward to 33 * k (150 - 33 = 117 * k), touching the inner dial rim.
+                val innerDialSize = face * 0.78f
                 Box(Modifier.size(face), contentAlignment = Alignment.Center) {
+                    // 1. Outer track ring + 60 ticks (12 major)
                     Canvas(Modifier.matchParentSize()) {
-                        val k = size.width / 300
-                        drawCircle(colors.dialRing, 145 * k, style = Stroke(3 * k))
+                        val k = size.width / 300f
+                        drawCircle(colors.dialRing, 145f * k, style = Stroke(3f * k))
                         repeat(60) { tick ->
                             val major = tick % 5 == 0
                             rotate(tick * 6f) {
-                                drawLine(if (major) colors.dialMajorTick else colors.dialMinorTick,
-                                    Offset(center.x, 16 * k), Offset(center.x, (if (major) 29 else 22) * k),
-                                    (if (major) 1.5f else 1f) * k)
+                                drawLine(
+                                    color = if (major) colors.dialMajorTick else colors.dialMinorTick,
+                                    start = Offset(center.x, 15f * k),
+                                    end = Offset(center.x, (if (major) 28f else 21f) * k),
+                                    strokeWidth = (if (major) 1.5f else 1f) * k,
+                                )
                             }
                         }
                     }
+
+                    // 2. Soft circular drop shadow under the inner circular dial (matches 08.png / 28.png)
                     Canvas(Modifier.matchParentSize()) {
-                        val k = size.width / 300
-                        if (sweep == 0f) drawCircle(colors.accent, 1.75f * k, Offset(center.x, 5 * k))
-                        else drawArc(colors.accent, -90f, sweep, false, Offset(5*k, 5*k),
-                            Size(290*k, 290*k), style = Stroke(3.5f*k, cap = StrokeCap.Round))
-                        if (shouldInterpolate || staticHandPhaseOverride != null) {
-                            val phase = staticHandPhaseOverride ?: DialPhaseMath.intervalPhase(
-                                nextSlotDeadlineElapsedMs, liveNowMs, intervalMs)
+                        val k = size.width / 300f
+                        val innerRadius = 117f * k
+                        val shadowSpread = 16f * k
+                        val shadowRadius = innerRadius + shadowSpread
+                        val shadowCenter = center + Offset(0f, 3.5f * k)
+                        val peakAlpha = if (colors.isDark) 0.52f else 0.12f
+                        val midAlpha = if (colors.isDark) 0.22f else 0.045f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0f to Color.Black.copy(alpha = peakAlpha),
+                                (innerRadius / shadowRadius) to Color.Black.copy(alpha = peakAlpha),
+                                ((innerRadius + shadowSpread * 0.45f) / shadowRadius) to Color.Black.copy(alpha = midAlpha),
+                                1f to Color.Transparent,
+                                center = shadowCenter,
+                                radius = shadowRadius,
+                            ),
+                            radius = shadowRadius,
+                            center = shadowCenter,
+                        )
+                    }
+
+                    // 3. Red progress arc + thin red hand touching the inner circular dial perimeter
+                    Canvas(Modifier.matchParentSize()) {
+                        val k = size.width / 300f
+                        if (sweep > 0f) {
+                            drawArc(
+                                color = colors.accent,
+                                startAngle = -90f,
+                                sweepAngle = sweep,
+                                useCenter = false,
+                                topLeft = Offset(5f * k, 5f * k),
+                                size = Size(290f * k, 290f * k),
+                                style = Stroke(3.5f * k, cap = StrokeCap.Round),
+                            )
+                        }
+                        val showHand = shouldInterpolate || staticHandPhaseOverride != null || mode == CaptureMode.INTERVAL
+                        if (showHand) {
+                            val phase = when {
+                                staticHandPhaseOverride != null -> staticHandPhaseOverride.coerceIn(0f, 1f)
+                                shouldInterpolate -> DialPhaseMath.intervalPhase(
+                                    nextSlotDeadlineElapsedMs,
+                                    liveNowMs,
+                                    intervalMs,
+                                )
+                                else -> 0f
+                            }
                             rotate(360f * phase) {
-                                drawLine(colors.accent, Offset(center.x, 11*k), Offset(center.x, 30*k),
-                                    2.4f*k, StrokeCap.Round)
-                                drawCircle(colors.ink, 4.5f*k, Offset(center.x, 5*k))
+                                // Extends from outer rim (5*k) to exact inner circular dial perimeter (33*k -> radius 117*k)
+                                drawLine(
+                                    color = colors.accent,
+                                    start = Offset(center.x, 9f * k),
+                                    end = Offset(center.x, 33f * k),
+                                    strokeWidth = 2.4f * k,
+                                    cap = StrokeCap.Butt,
+                                )
+                                drawCircle(colors.ink, 4.5f * k, Offset(center.x, 5f * k))
                             }
                         }
                     }
-                    val scale = minOf(1f, face.value / (240 * LocalDensity.current.fontScale))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val numberHeight = when { finalizedFrames > 999 -> 55; finalizedFrames > 99 -> 69; else -> 86 }
-                        AnimatedContent(finalizedFrames, modifier = Modifier.height(with(LocalDensity.current) {
-                            (numberHeight * scale).sp.toDp()
-                        }).wrapContentHeight(unbounded = true), transitionSpec = {
-                            val t = if (motionEnabled) 320 else 0
-                            (fadeIn(tween(t, easing = CssEase), .1f) + slideInVertically(tween(t, easing = CssEase)) {
-                                (it * .047f).toInt()
-                            }) togetherWith fadeOut(tween(t / 2))
-                        }, label = "Finalized digits") { count ->
-                            val blur by transition.animateFloat({ tween(if (motionEnabled) 320 else 0, easing = CssEase) },
-                                label = "Digit blur") { if (it == EnterExitState.Visible) 0f else 6f }
-                            val font = (when { count > 999 -> 55; count > 99 -> 69; else -> 86 }) * scale
-                            Text("$count", Modifier.offset(x = 1.dp, y = (-1 * scale).dp).glassFilter(blur.dp), color = colors.ink,
-                                fontFamily = ReticleFontFamily, fontSize = font.sp, lineHeight = font.sp,
-                                letterSpacing = (-5.6f * scale).sp, style = TextStyle(fontFeatureSettings = "tnum"))
+
+                    // 4. Inner circular dial surface (translucent frosted disk matching 08.png & 28.png)
+                    Box(
+                        Modifier
+                            .size(innerDialSize)
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(Modifier.matchParentSize()) {
+                            drawCircle(
+                                color = if (colors.isDark) {
+                                    Color(0xFF0E0E0E).copy(alpha = 0.94f)
+                                } else {
+                                    Color.White.copy(alpha = 0.96f)
+                                },
+                            )
+                            drawCircle(
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        if (colors.isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.95f),
+                                        Color.Transparent,
+                                        if (colors.isDark) Color.Black.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.055f),
+                                    ),
+                                ),
+                                radius = size.minDimension / 2f - 0.5.dp.toPx(),
+                                style = Stroke(1.dp.toPx()),
+                            )
                         }
-                        Spacer(Modifier.height((3 * scale).dp))
-                        Text("/ $targetFrames", color = colors.secondaryInk, fontFamily = ReticleFontFamily,
-                            fontSize = (23*scale).sp, lineHeight = (28*scale).sp, letterSpacing = (-1).sp)
-                        Spacer(Modifier.height((14 * scale).dp))
-                        Text(if (sessionVisible) "FINALIZED" else "FRAMES", color = colors.secondaryInk,
-                            fontFamily = ReticleFontFamily, fontWeight = FontWeight.SemiBold,
-                            fontSize = (10*scale).sp, lineHeight = (12*scale).sp, letterSpacing = (1.15f*scale).sp)
+
+                        // 5. Center readout: small FRAMES label above per-digit count, then "of N"
+                        val scale = minOf(1f, face.value / (248f * LocalDensity.current.fontScale))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "FRAMES",
+                                color = colors.secondaryInk,
+                                fontFamily = ReticleFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = (10f * scale).sp,
+                                lineHeight = (13f * scale).sp,
+                                letterSpacing = (2.1f * scale).sp,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height((4f * scale).dp))
+
+                            PerDigitFrameCounter(
+                                count = finalizedFrames,
+                                scale = scale,
+                                motionEnabled = motionEnabled,
+                                inkColor = colors.ink,
+                            )
+
+                            Spacer(Modifier.height((3f * scale).dp))
+                            Text(
+                                text = "of $targetFrames",
+                                color = colors.secondaryInk,
+                                fontFamily = ReticleFontFamily,
+                                fontSize = (17f * scale).sp,
+                                lineHeight = (22f * scale).sp,
+                                letterSpacing = (-0.3f * scale).sp,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(gap))
             } else {
                 Text("$finalizedFrames / $targetFrames", fontFamily = ReticleFontFamily, color = colors.ink)
             }
-            Text(status, color = if (isRunning) colors.accent else colors.ink, fontFamily = ReticleFontFamily,
-                fontWeight = FontWeight.Medium, fontSize = 13.sp, letterSpacing = (-.3).sp, lineHeight = 20.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = status,
+                color = if (isRunning) colors.accent else colors.ink,
+                fontFamily = ReticleFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                letterSpacing = (-.3).sp,
+                lineHeight = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Renders [count] as individual place-value digit slots keyed from the right (ones = 0, tens = 1, ...),
+ * so incrementing `23 -> 24` blurs and transitions ONLY `3 -> 4` while `2` remains stationary and sharp.
+ * Exposes the full number string in semantics so TalkBack and UI tests read `"24"` as a single value.
+ */
+@Composable
+private fun PerDigitFrameCounter(
+    count: Int,
+    scale: Float,
+    motionEnabled: Boolean,
+    inkColor: Color,
+) {
+    val digits = count.toString()
+    val font = (
+        when {
+            digits.length >= 4 -> 50f
+            digits.length == 3 -> 64f
+            else -> 78f
+        }
+        ) * scale
+    val slotHeight = with(LocalDensity.current) { (font * 1.02f).sp.toDp() }
+    val animDuration = if (motionEnabled) 240 else 0
+
+    Row(
+        modifier = Modifier
+            .height(slotHeight)
+            .wrapContentHeight(unbounded = true)
+            .clearAndSetSemantics {
+                text = AnnotatedString(digits)
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        for (i in digits.indices) {
+            val placeFromRight = digits.length - 1 - i
+            val ch = digits[i]
+            key(placeFromRight) {
+                AnimatedContent(
+                    targetState = ch,
+                    transitionSpec = {
+                        (
+                            fadeIn(tween(animDuration, easing = CssEase), initialAlpha = 0.1f) +
+                                slideInVertically(tween(animDuration, easing = CssEase)) { (it * 0.08f).toInt() }
+                            ) togetherWith (
+                            fadeOut(tween(animDuration / 2)) +
+                                slideOutVertically(tween(animDuration / 2)) { -(it * 0.08f).toInt() }
+                            )
+                    },
+                    label = "Digit place $placeFromRight",
+                ) { digit ->
+                    val blur by transition.animateFloat(
+                        transitionSpec = { tween(animDuration, easing = CssEase) },
+                        label = "Digit blur $placeFromRight",
+                    ) { state ->
+                        if (state == EnterExitState.Visible) 0f else 5.5f
+                    }
+                    Text(
+                        text = digit.toString(),
+                        modifier = Modifier.glassFilter(blur.dp),
+                        color = inkColor,
+                        fontFamily = ReticleFontFamily,
+                        fontSize = font.sp,
+                        lineHeight = font.sp,
+                        letterSpacing = (-2.2f * scale).sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
 
 internal val CssEase = CubicBezierEasing(.25f, .1f, .25f, 1f)
 
-// The same 13 dp tile lattice is sampled in screen and lens coordinates.
-// Distortion falls to zero at the rim so the two fields meet without a seam.
+// The same 13 dp tile lattice is sampled in screen coordinates behind the dial.
 private fun DrawScope.drawDotField(color: Color, field: Size, origin: Offset, lensRadius: Float) {
     val pitch = 13.dp.toPx()
     val nx = (field.width / (2 * pitch)).toInt()
