@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.9.0-rc.2] — 2027-01-02 (Release Candidate)
+
+> **Pre-release candidate:** Pending Phase 3D multi-hour astrophotography endurance validation and physical process-death testing before `1.0.0`.
+
+### Changed
+- Re-enabled the local **Debug Sony simulator** mode (`Offline -> Debug simulator`, `Settings -> Debug -> Debug Sony simulator`, and `Diagnostics -> Loopback Sony simulator` + recent diagnostic entries) in pre-release candidate `release` builds via Gradle property `reticle.includeSimulator` (defaults to `true` for pre-release candidates; override with `-Preticle.includeSimulator=false` for final `1.0.0` GA builds).
+- Packaged `sim_camera.py` into release Chaquopy assets when `reticle.includeSimulator=true` (`+16 KiB`, total R8 release APK `24.18 MiB`) and consolidated `network_security_config.xml` to permit local cleartext HTTP strictly for `192.168.122.1`, `127.0.0.1`, and `localhost` while denying all external cleartext traffic.
+- Bumped `versionCode` to `3` and `versionName` to `0.9.0-rc.2`.
+
+---
+
 ## [0.9.0-rc.1] — 2027-01-01 (Release Candidate — Phase 3E)
 
 > **Pre-release candidate:** Pending Phase 3D multi-hour astrophotography endurance validation and physical process-death testing before `1.0.0`.

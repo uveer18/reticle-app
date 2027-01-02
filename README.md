@@ -2,11 +2,11 @@
 
 **Fault-tolerant wireless intervalometer and remote capture application for Sony cameras on Android, powered by the authoritative [Reticle](https://github.com/uveer18/Reticle) Python capture engine.**
 
-[![Version](https://img.shields.io/badge/version-0.9.0--rc.1-red)](#release-status)
+[![Version](https://img.shields.io/badge/version-0.9.0--rc.2-red)](#release-status)
 [![Android](https://img.shields.io/badge/Android-13%2B%20(API%2033%E2%80%9336)-3DDC84)](#supported-hardware--compatibility)
 [![Engine](https://img.shields.io/badge/Reticle%20Engine-Python%203.11%20%2F%20Chaquopy-3776AB)](#architecture--engineering-decisions)
 
-> **Release Status (`0.9.0-rc.1` — Release Candidate):** Phase 3A (Android integration & physical Sony A7 II capture), Phase 3B (persistence architecture accepted; physical process-death testing outstanding), Phase 3C (production UI), and Phase 3E (release engineering) are complete. **Phase 3D multi-hour astrophotography endurance validation is deferred until an actual field session**; this build remains a pre-1.0 release candidate until field endurance and remaining physical checks are completed.
+> **Release Status (`0.9.0-rc.2` — Release Candidate):** Phase 3A (Android integration & physical Sony A7 II capture), Phase 3B (persistence architecture accepted; physical process-death testing outstanding), Phase 3C (production UI), and Phase 3E (release engineering) are complete. **Phase 3D multi-hour astrophotography endurance validation is deferred until an actual field session**; this build remains a pre-1.0 release candidate until field endurance and remaining physical checks are completed.
 
 ---
 
@@ -52,7 +52,7 @@ Reticle enforces a strict boundary across two repositories:
 
 Phase 2 benchmarks demonstrated that engine compute is `< 0.1 ms` per frame while a single physical Sony A7 II RAW capture takes `~3,586 ms` (`> 1,000x` larger). Phase 3A and Phase 3E physical measurements on the Samsung Galaxy S24 Ultra confirmed zero runtime blockers for embedding Python `3.11` via Chaquopy:
 
-- **R8 Release APK (`arm64-v8a`):** `24.16 MiB` total (embedded Python + Chaquopy + `requests` = `20.81 MiB`; minified Android DEX = `2.41 MiB`; compiled Reticle engine + bridge `app.imy` = `~131 KiB`).
+- **R8 Release APK (`arm64-v8a`):** `24.18 MiB` total (embedded Python + Chaquopy + `requests` = `20.82 MiB`; minified Android DEX = `2.42 MiB`; compiled Reticle engine + bridge + optional loopback simulator `app.imy` = `~138 KiB`).
 - **Release Cold Start (`SM-S928B`):** `168–201 ms` steady-state (`320 ms` first run after install).
 - **Off-Main-Thread Python Init:** `391–619 ms` (median `583 ms`), zero UI blocking.
 - **ARM64 Scheduler Jitter (`250 ms` interval, simulated):** `p50 = 0.44 ms`, `p95 = 1.98 ms`.
@@ -173,8 +173,11 @@ keyPassword=<your-key-password>
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-17.0.20"
 
-# Signed, R8-minified, resource-shrunk single-ABI (arm64-v8a) release APK
+# Signed, R8-minified, resource-shrunk single-ABI (arm64-v8a) release APK (includes loopback simulator in RC builds)
 .\gradlew.bat assembleRelease
+
+# Production GA build without loopback simulator
+.\gradlew.bat assembleRelease "-Preticle.includeSimulator=false"
 
 # Dual-ABI debug APK (arm64-v8a + x86_64, includes debug-only loopback simulator)
 .\gradlew.bat assembleDebug
@@ -204,7 +207,7 @@ Reticle strictly separates **automated/simulated tests**, **physical hardware ve
 | --- | --- | --- |
 | **Python engine & Android bridge tests** (`tests/python`) | **PASS (`16/16`)** | Automated desktop Python: state-machine constraints, budgets, RAW gate, cancel waiting/mid-exposure, network loss & recovery, socket IP pinning, shooting controls cap/battery/format |
 | **Android JVM, Robolectric & Compose UI tests** (`testDebugUnitTest`) | **PASS (`47/47`)** | Automated JVM/Robolectric: `CameraConnectionManagerTest` (7), `SonyPayloadDecoderTest` (8), `NotificationPolicyAndControllerTest` (3), `SessionCoordinatorTest` (3), `SessionHistoryTest` (1), `ActivityAndServiceLifecycleTest` (3), `MechanicalWheelAndControlsTest` (10), `SessionRenderTest` (3), `SessionUiBehaviorTest` (9) |
-| **Android Lint (`lintDebug`, `lintRelease`)** | **PASS (`0` errors)** | Verified on release candidate `0.9.0-rc.1` |
+| **Android Lint (`lintDebug`, `lintRelease`)** | **PASS (`0` errors)** | Verified on release candidate `0.9.0-rc.2` |
 | **Physical S24 Ultra on-device instrumented feasibility** (`Phase3AOnDeviceFeasibilityTest`) | **PASS (`6/6`)** | Physical `SM-S928B` (API 37) with debug simulator: `0.44 ms` p50 jitter, `0 ms` idle CPU, flat `17.9–24.9 MiB` native PSS across 5 repeated sessions, `FLAG_PROMOTED_ONGOING = true`, Activity recreation, wake lock cleanup |
 | **Physical S24 Ultra R8 release APK install & startup** | **PASS** | V3-signed `24.16 MiB` APK installed cleanly on `SM-S928B`; cold start `168–201 ms` steady-state (`320 ms` first run), zero runtime errors |
 | **Physical Sony A7 II pairing & kernel dual-network isolation** | **PASS** | Manual & Sony `W01:` QR pairing, SSDP + UDN verification, `startRecMode`, simultaneous LTE internet + isolated `mMatchLocalOnlySpecifiers=true` camera Wi-Fi (`dumpsys connectivity` + `ping`) |
@@ -236,6 +239,6 @@ See [docs/phase3a/feasibility-report.md](docs/phase3a/feasibility-report.md) and
 - **Phase 3B Process-Death Persistence Design:** [docs/phase3a/process-death-persistence-design.md](docs/phase3a/process-death-persistence-design.md)
 - **Hardware Validation Checklist:** [docs/phase3a/hardware-validation-checklist.md](docs/phase3a/hardware-validation-checklist.md)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
-- **Release Notes (`0.9.0-rc.1` Draft):** [docs/releases/v0.9.0-rc.1.md](docs/releases/v0.9.0-rc.1.md)
+- **Release Notes (`0.9.0-rc.2` Draft):** [docs/releases/v0.9.0-rc.2.md](docs/releases/v0.9.0-rc.2.md)
 
 Created by **Udayveer Singh**.

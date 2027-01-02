@@ -51,14 +51,18 @@ If no signing credentials are configured, `assembleRelease` produces an unsigned
 
 ## 4. Build APKs
 
-### Signed Release APK (`arm64-v8a` default, R8 + Resource Shrinking, no debug simulator)
+### Signed Release APK (`arm64-v8a` default, R8 + Resource Shrinking)
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-17.0.20"
+# Pre-release candidate build (includes loopback simulator by default)
 .\gradlew.bat assembleRelease
+
+# Production GA build (excludes loopback simulator)
+.\gradlew.bat assembleRelease "-Preticle.includeSimulator=false"
 ```
 
-Output: `app/build/outputs/apk/release/app-release.apk` (`~24.16 MiB`, V3-signed when configured).
+Output: `app/build/outputs/apk/release/app-release.apk` (`~24.18 MiB`, V3-signed when configured).
 
 ### Dual-ABI Debug APK (`arm64-v8a` + `x86_64`, includes debug-only loopback simulator)
 

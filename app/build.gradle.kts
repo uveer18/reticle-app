@@ -38,6 +38,12 @@ val requestedAbis = providers.gradleProperty("reticle.abi")
 
 val configuredBuildPython = providers.gradleProperty("reticle.buildPython").orNull
 
+// Include loopback Sony simulator in pre-release candidate builds (override with -Preticle.includeSimulator=false for 1.0 GA).
+val includeReleaseSimulator = providers.gradleProperty("reticle.includeSimulator")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(true)
+    .get()
+
 // Load local release signing credentials from git-ignored keystore.properties, environment, or Gradle properties.
 val keystoreProperties = Properties().apply {
     val propsFile = rootProject.file("keystore.properties")
@@ -69,8 +75,8 @@ android {
         applicationId = "com.reticle.app"
         minSdk = 33
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.9.0-rc.1"
+        versionCode = 3
+        versionName = "0.9.0-rc.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -101,7 +107,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            buildConfigField("boolean", "ENABLE_DEBUG_SIMULATOR", "false")
+            buildConfigField("boolean", "ENABLE_DEBUG_SIMULATOR", includeReleaseSimulator.toString())
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -175,6 +181,11 @@ chaquopy {
         }
         getByName("debug") {
             srcDir("src/debug/python")
+        }
+        if (includeReleaseSimulator) {
+            getByName("release") {
+                srcDir("src/debug/python")
+            }
         }
     }
 }
