@@ -452,7 +452,6 @@ internal fun DiagnosticsScreen(
     readiness: String,
     back: () -> Unit,
     refresh: () -> Unit,
-    toggleSimulator: (Boolean) -> Unit,
     requestPermission: () -> Unit,
 ) {
     val colors = LocalReticleColors.current
@@ -475,8 +474,8 @@ internal fun DiagnosticsScreen(
         SettingLine("Engine", runtime.engineVersion ?: "—")
         SettingLine("Foreground service", state.serviceState.name.lowercase().replaceFirstChar { it.uppercase() })
         SectionCaption("Connection")
-        SettingLine("Camera", camera?.modelName ?: "—")
-        SettingLine("Wi-Fi", if (camera?.isSimulated == true) "Simulator" else state.connectionSnapshot.state.name)
+        SettingLine("Camera", if (camera?.isSimulated == true) "Demo α7 II" else (camera?.modelName ?: "—"))
+        SettingLine("Wi-Fi", if (camera?.isSimulated == true) "Loopback" else state.connectionSnapshot.state.name)
         SettingLine("Readiness", readiness)
         SectionCaption("Notifications")
         SettingLine(
@@ -490,12 +489,6 @@ internal fun DiagnosticsScreen(
         SettingLine("Snapshots", runtime.bridgeSnapshotCount.toString())
         SettingLine("Refresh diagnostics", "↻", refresh)
         if (BuildConfig.ENABLE_DEBUG_SIMULATOR) {
-            PreferenceToggle(
-                "Loopback Sony simulator",
-                state.form.useDebugSimulator,
-                state.serviceState == ForegroundServiceState.STOPPED,
-                toggleSimulator,
-            )
             state.diagnosticEntries.takeLast(8).forEach { entry ->
                 Text(
                     "[${entry.level}] ${entry.tag}  ${entry.message}",

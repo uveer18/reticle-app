@@ -22,7 +22,7 @@ Verify the pinned engine revision:
 
 ```bash
 git submodule status
-# Expected: 9a80ef0ce0fd8e675c2b4c9bbe23e160dca5fd96 vendor/reticle
+# Expected: 9a6636b4e4aee91b0eab8d4254a4ff123f5a0605 vendor/reticle
 ```
 
 ## 3. Configure Local Release Signing

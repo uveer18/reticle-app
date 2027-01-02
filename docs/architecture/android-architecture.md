@@ -4,7 +4,7 @@
 
 Reticle is split cleanly across two repositories:
 
-- **`uveer18/Reticle` (`vendor/reticle`, pinned at `9a80ef0ce0fd8e675c2b4c9bbe23e160dca5fd96`)**: Authoritative, platform-independent Python capture engine (`engine/`), Sony `ScalarWebAPI` transport/discovery layer (`protocol/`), and JSONL recorder (`recorder.py`).
+- **`uveer18/Reticle` (`vendor/reticle`, pinned at `9a6636b4e4aee91b0eab8d4254a4ff123f5a0605`)**: Authoritative, platform-independent Python capture engine (`engine/`), Sony `ScalarWebAPI` transport/discovery layer (`protocol/`), and JSONL recorder (`recorder.py`).
 - **`uveer18/reticle-app`**: Native Android Kotlin + Jetpack Compose application hosting the embedded Python engine via Chaquopy (`17.2.0`, Python `3.11`).
 
 **Ownership boundary (Diagram 07):**

@@ -66,7 +66,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.reticle.app.BuildConfig
 import com.reticle.app.ui.components.LocalControlFocus
 import com.reticle.app.ui.components.ReticleAnimatedCheck
 import com.reticle.app.ui.components.controlFocus
@@ -397,7 +396,6 @@ internal fun OfflineMenu(
     onPassword: (String) -> Unit,
     clearPassword: () -> Unit,
     onConnect: () -> Unit,
-    onEnableSimulator: (() -> Unit)? = null,
 ) {
     var manual by remember { mutableStateOf(false) }
     val colors = LocalReticleColors.current
@@ -410,9 +408,6 @@ internal fun OfflineMenu(
     if (!manual) {
         SettingLine("Scan QR", "›", onScan)
         SettingLine("Connect manually", "›", { manual = true })
-        if (BuildConfig.ENABLE_DEBUG_SIMULATOR && onEnableSimulator != null) {
-            SettingLine("Debug simulator", "›", onEnableSimulator)
-        }
         form.qrErrorMessage?.let { Text(it, fontSize = 13.sp, color = colors.accent) }
     } else {
         SettingLine("‹  Pair camera", "", { clearPassword(); manual = false })

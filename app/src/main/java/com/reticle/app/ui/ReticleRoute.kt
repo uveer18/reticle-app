@@ -424,8 +424,8 @@ fun ReticleNavHost(
         isNetworkInterrupted = isNetworkInterrupted,
         isCameraReady = isCameraReady,
         cameraChipLabel = cameraChipLabel,
-        modelName = state.form.discoveryResult?.modelName.orEmpty(),
-        wifiSsid = if (simConnected) "Loopback Sim" else state.connectionSnapshot.ssid.orEmpty(),
+        modelName = if (simConnected) "Demo α7 II" else state.form.discoveryResult?.modelName.orEmpty(),
+        wifiSsid = if (simConnected) "Loopback" else state.connectionSnapshot.ssid.orEmpty(),
         cameraReadinessLabel = cameraReadinessLabel,
         batteryPercent = state.form.discoveryResult?.batteryPercent,
         batteryStatus = state.form.discoveryResult?.batteryStatus,
@@ -544,14 +544,6 @@ fun ReticleNavHost(
                                         closeMenu()
                                         push(ReticleDestination.Connecting)
                                     }
-                                },
-                                onEnableSimulator = if (BuildConfig.ENABLE_DEBUG_SIMULATOR) {
-                                    {
-                                        closeMenu()
-                                        onToggleDebugSimulator(true)
-                                    }
-                                } else {
-                                    null
                                 },
                             )
                         },
@@ -810,7 +802,7 @@ fun ReticleNavHost(
                     )
                 }
                 ReticleDestination.Diagnostics -> DiagnosticsScreen(
-                    state, cameraReadinessLabel, { pop() }, onRefreshDiagnostics, onToggleDebugSimulator,
+                    state, cameraReadinessLabel, { pop() }, onRefreshDiagnostics,
                     requestPermission = { push(ReticleDestination.PermissionNeeded(PermissionPromptKind.NOTIFICATIONS)) },
                 )
 
@@ -850,7 +842,7 @@ fun ReticleNavHost(
 }
 
 fun formatCameraChipLabel(modelName: String?, isSimulated: Boolean): String {
-    if (isSimulated) return "α7 II"
+    if (isSimulated) return "Demo"
     val raw = modelName?.trim().orEmpty()
     return when {
         raw.isEmpty() -> "α7 II"
